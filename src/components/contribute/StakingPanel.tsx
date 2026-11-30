@@ -21,6 +21,7 @@ import type { RepStake } from "@/types/rep";
 import { STAKE_TARGET_LABELS, StakeTargetType } from "@/types/rep";
 import { stakeTargetTypeFromJSON } from "@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/stake";
 import SearchableSelect from "@/components/contribute/SearchableSelect";
+import BackingAuthorsSection from "@/components/contribute/BackingAuthorsSection";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
 import { primeRepMember } from "@/lib/repMember";
@@ -585,6 +586,8 @@ export default function StakingPanel() {
           </div>
         </div>
       )}
+
+      <BackingAuthorsSection />
 
       {stakes.length === 0 ? (
         <div className="rounded-xl sd-hull-tile p-12 text-center">

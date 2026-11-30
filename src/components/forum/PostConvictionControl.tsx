@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useWallet } from "@/contexts/WalletContext";
 import { useTrustRank } from "@/hooks/useTrustRank";
 import { ForumMsgTypeUrls } from "@/lib/tx";
@@ -8,6 +9,7 @@ import { getForumParams } from "@/lib/api";
 import type { PostConvictionStake } from "@/types/forum";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { backingStakeAnchor } from "@/components/contribute/BackingAuthorsSection";
 
 // ESTABLISHED trust rank (see useTrustRank): the chain requires ESTABLISHED+
 // to open a post-conviction stake.
@@ -143,6 +145,20 @@ export default function PostConvictionControl({ postId, author, tags, stakes, on
         const unlocksAt = parseInt(s.unlocks_at || "0", 10);
         const unlocked = unlocksAt > 0 && nowSec >= unlocksAt;
         const mins = Math.max(0, Math.ceil((unlocksAt - nowSec) / 60));
+        // Still locked: link to the stake on the Staking page, which says
+        // exactly when it unlocks and offers Release once it has.
+        if (!unlocked) {
+          return (
+            <Link
+              key={s.id}
+              href={`/contribute?view=staking#${backingStakeAnchor(s.id)}`}
+              title={`Locked for ~${mins >= 60 ? `${Math.ceil(mins / 60)}h` : `${mins}m`} more. See when it unlocks.`}
+              className="rounded border border-emerald-700/50 px-2 py-0.5 text-xs text-emerald-400 transition-colors hover:bg-emerald-900/20"
+            >
+              {`Staked ${formatDream(s.amount)} ${dream} (locked)`}
+            </Link>
+          );
+        }
         return (
           <button
             key={s.id}
