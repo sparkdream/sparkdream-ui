@@ -10,9 +10,6 @@ import {
   listPosts,
   listPublicCollections,
   collectTags,
-  getRepMember,
-  getRepParams,
-  getLatestBlockHeight,
 } from "@/lib/api";
 import { RepMsgTypeUrls } from "@/lib/tx";
 import { truncateAddress } from "@/lib/utils";
@@ -24,7 +21,8 @@ import SearchableSelect from "@/components/contribute/SearchableSelect";
 import BackingAuthorsSection from "@/components/contribute/BackingAuthorsSection";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
-import { primeRepMember } from "@/lib/repMember";
+import { formatMicroDream, microToInput, toMicro } from "@/lib/stakeAmount";
+import { useStakeableDream } from "@/hooks/useStakeableDream";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 
 interface TargetOption {
@@ -32,61 +30,7 @@ interface TargetOption {
   label: string;
 }
 
-function formatDream(amount: string): string {
-  if (!amount || amount === "0") return "0";
-  const n = BigInt(amount);
-  const divisor = BigInt(1000000);
-  const whole = n / divisor;
-  const frac = n % divisor;
-  if (frac === BigInt(0)) return whole.toLocaleString();
-  return `${whole.toLocaleString()}.${frac.toString().padStart(6, "0").replace(/0+$/, "")}`;
-}
-
-// Decimal DREAM string to micro-DREAM, without the float rounding that
-// parseFloat(x) * 1e6 introduces. Digits past the sixth decimal are dropped.
-function toMicro(value: string): bigint | null {
-  const m = /^(\d*)(?:\.(\d*))?$/.exec(value.trim());
-  if (!m || (!m[1] && !m[2])) return null;
-  return BigInt(m[1] || "0") * BigInt(1000000) + BigInt((m[2] || "").slice(0, 6).padEnd(6, "0"));
-}
-
-// Micro-DREAM to a plain decimal string an amount input accepts (no grouping).
-function microToInput(micro: bigint): string {
-  const whole = micro / BigInt(1000000);
-  const frac = (micro % BigInt(1000000)).toString().padStart(6, "0").replace(/0+$/, "");
-  return frac ? `${whole}.${frac}` : whole.toString();
-}
-
-// How long a wallet prompt may stay open, in blocks, with Max still landing.
-const SIGNING_MARGIN_BLOCKS = 100;
-const DEC_ONE = BigInt("1000000000000000000");
-
-// An LCD LegacyDec string ("0.002000000000000000") as an 18-decimal integer.
-function decToInt18(value: string): bigint {
-  const [whole, frac = ""] = value.split(".");
-  return BigInt(whole || "0") * DEC_ONE + BigInt(frac.slice(0, 18).padEnd(18, "0"));
-}
-
-// The unlocked amount that is still there when the tx lands. Unstaked DREAM
-// decays at each epoch boundary (ApplyPendingDecay in the chain's
-// x/rep/keeper/dream.go), so an amount read just before a boundary is more
-// than the chain will lock just after it. For every boundary that falls inside
-// the signing margin, apply the chain's own step: trunc(unstaked * (1 - rate)).
-function spendableAfterDecay(
-  unlocked: bigint,
-  height: bigint,
-  epochBlocks: bigint,
-  decayRate: bigint
-): bigint {
-  if (epochBlocks <= BigInt(0) || decayRate <= BigInt(0)) return unlocked;
-  const crossings =
-    (height + BigInt(SIGNING_MARGIN_BLOCKS)) / epochBlocks - height / epochBlocks;
-  let amount = unlocked;
-  for (let i = BigInt(0); i < crossings && amount > BigInt(0); i++) {
-    amount = (amount * (DEC_ONE - decayRate)) / DEC_ONE;
-  }
-  return amount;
-}
+const formatDream = formatMicroDream;
 
 // What the New stake form offers. Author bonds are left out: the chain only
 // attaches them at posting time and refuses them through MsgStake
@@ -137,41 +81,17 @@ export default function StakingPanel() {
   const [formAmount, setFormAmount] = useState("");
   const [stakeError, setStakeError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
-  // Micro-DREAM that can be staked now: balance minus everything already
-  // locked, less any decay due before the tx can land. null until loaded.
-  const [available, setAvailable] = useState<bigint | null>(null);
+  // Micro-DREAM that can be staked now (null until loaded); see useStakeableDream.
+  const { stakeable, refresh: refreshStakeable } = useStakeableDream(address);
+  const available = stakeable?.available ?? null;
   // Set by the Max button, cleared by typing: stake whatever is available at
   // submit time instead of the figure that was on screen when it was pressed.
   const [stakeMax, setStakeMax] = useState(false);
 
-  const fetchAvailable = useCallback(async (): Promise<bigint | null> => {
-    if (!address) return null;
-    try {
-      // Height first: if a boundary passes between the two reads, the member
-      // record is the later one and already carries that epoch's decay.
-      const [height, params] = await Promise.all([getLatestBlockHeight(), getRepParams()]);
-      const res = await getRepMember(address);
-      if (!res.member?.address) return null;
-      primeRepMember(address, res.member);
-      const unlocked = BigInt(res.member.dream_balance || "0") - BigInt(res.member.staked_dream || "0");
-      const free = spendableAfterDecay(
-        unlocked > BigInt(0) ? unlocked : BigInt(0),
-        BigInt(height),
-        BigInt(String(params.params.epoch_blocks ?? "0")),
-        decToInt18(String(params.params.unstaked_decay_rate ?? "0"))
-      );
-      setAvailable(free);
-      return free;
-    } catch {
-      // The form still works without the hint; the chain enforces the limit.
-      return null;
-    }
-  }, [address]);
-
-  useEffect(() => {
-    setAvailable(null);
-    fetchAvailable();
-  }, [fetchAvailable]);
+  const fetchAvailable = useCallback(
+    async (): Promise<bigint | null> => (await refreshStakeable())?.available ?? null,
+    [refreshStakeable]
+  );
 
   // Target options for dropdown
   const [targetOptions, setTargetOptions] = useState<TargetOption[]>([]);

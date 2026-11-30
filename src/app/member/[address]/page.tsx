@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ReputationScoresCard from "@/components/contribute/ReputationScoresCard";
+import StakeOnTarget from "@/components/StakeOnTarget";
 import type { ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -385,6 +386,22 @@ function MemberView({ address }: { address: string }) {
             </Link>
             .
           </p>
+        )}
+        {/* The chain only takes member stakes on active members (ErrStakeTargetNotMember).
+            m.address is canonical, so a migrated-away address stakes on the live record. */}
+        {m && m.status === "MEMBER_STATUS_ACTIVE" && !mine && (
+          <StakeOnTarget
+            className="mt-4"
+            targetType={StakeTargetType.MEMBER}
+            targetIdentifier={m.address}
+            owner={m.address}
+            unavailableReason={
+              stakes.state === "ok" &&
+              stakes.data.rows.some((st) => st.target_type === StakeTargetType.MEMBER && isMine(st.target_identifier))
+                ? "This member already stakes on you, and the chain refuses stakes in both directions."
+                : null
+            }
+          />
         )}
       </div>
 

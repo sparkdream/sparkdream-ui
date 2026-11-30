@@ -1,5 +1,8 @@
 "use client";
 
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
+import { isAnonymousAddress } from "@/lib/shield";
 import { useEffect, useRef, useState, useCallback } from "react";
 import Image from "next/image";
 import BlockEta from "@/components/BlockEta";
@@ -1072,6 +1075,16 @@ export default function CollectionDetail({ collectionId, onBack }: CollectionDet
             />
             {anonPhase && <p className="mt-1 text-xs text-zinc-400">{SHIELD_PHASE_LABELS[anonPhase]}</p>}
           </div>
+        )}
+
+        {isCollectionActive && (
+          <StakeOnTarget
+            className="mt-4"
+            targetType={StakeTargetType.COLLECTION_CONTENT}
+            targetId={collection.id}
+            owner={collection.owner}
+            renewal={isEphemeral && isAnonymousAddress(collection.owner) ? "collect" : null}
+          />
         )}
 
         <ActionBanner message={actionError} onDismiss={clearError} className="mt-3" />

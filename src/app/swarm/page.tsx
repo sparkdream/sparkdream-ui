@@ -1,5 +1,7 @@
 "use client";
 
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
 import { Suspense, useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -414,6 +416,17 @@ function SwarmPageInner() {
               </button>
             )}
           </div>
+          {/* Tag stakes share in DREAM from initiatives with that tag; the
+              chain takes them on registered tags only, which tagList is. */}
+          {tagFilter && tagList.includes(tagFilter) && (
+            <StakeOnTarget
+              compact
+              key={tagFilter}
+              className="mt-3"
+              targetType={StakeTargetType.TAG}
+              targetIdentifier={tagFilter}
+            />
+          )}
         </SidebarSection>
       )}
     </>

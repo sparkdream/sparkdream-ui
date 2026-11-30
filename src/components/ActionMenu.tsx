@@ -53,6 +53,12 @@ export const ACTION_ICONS = {
       <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   ),
+  // Locking DREAM behind something (inline MsgStake).
+  stake: (
+    <svg {...svgProps}>
+      <path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z" />
+    </svg>
+  ),
   pin: (
     <svg {...svgProps}>
       <path d="M12 17v5" />

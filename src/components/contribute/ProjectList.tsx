@@ -1,5 +1,7 @@
 "use client";
 
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -814,6 +816,14 @@ export default function ProjectList() {
                     isOpsCommitteeMember={isOpsCommitteeMember}
                     onChanged={() => { void fetchProjects(); }}
                   />
+
+                  {/* The chain refuses stakes once a project is completed,
+                      cancelled or expired (ErrProjectTerminal). */}
+                  {p.status !== ProjectStatus.COMPLETED &&
+                    p.status !== ProjectStatus.CANCELLED &&
+                    p.status !== ProjectStatus.EXPIRED && (
+                      <StakeOnTarget className="mt-3" targetType={StakeTargetType.PROJECT} targetId={p.id} />
+                    )}
 
                   <div className="mt-3 border-t border-zinc-800 pt-3">
                     <Link

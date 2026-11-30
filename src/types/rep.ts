@@ -793,6 +793,8 @@ export const StakeTargetType = {
   // Blog replies have their own id sequence, so their bonds live in a
   // separate target namespace from blog post bonds.
   BLOG_REPLY_AUTHOR_BOND: "STAKE_TARGET_BLOG_REPLY_AUTHOR_BOND",
+  // Community conviction on blog replies (own id sequence, like the bond).
+  BLOG_REPLY_CONTENT: "STAKE_TARGET_BLOG_REPLY_CONTENT",
 } as const;
 
 export const STAKE_TARGET_LABELS: Record<string, string> = {
@@ -807,6 +809,7 @@ export const STAKE_TARGET_LABELS: Record<string, string> = {
   [StakeTargetType.FORUM_AUTHOR_BOND]: "Spark Author Bond",
   [StakeTargetType.COLLECTION_AUTHOR_BOND]: "Collection Author Bond",
   [StakeTargetType.BLOG_REPLY_AUTHOR_BOND]: "Dream Reply Author Bond",
+  [StakeTargetType.BLOG_REPLY_CONTENT]: "Dream reply",
 };
 
 export const TransferPurpose = {
@@ -1053,6 +1056,16 @@ export interface ListInvitationResponse {
 export interface InvitationsByInviterResponse {
   invitation: Invitation[];
   pagination: Pagination;
+}
+
+export interface ContentConvictionResponse {
+  total_conviction: string; // LegacyDec
+  staker_count: string;
+  total_staked: string; // micro-DREAM
+}
+
+export interface StakePoolResponse {
+  pool: { total_staked: string };
 }
 
 export interface RepParamsResponse {

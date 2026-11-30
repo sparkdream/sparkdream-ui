@@ -15,7 +15,10 @@ import { useWallet } from "@/contexts/WalletContext";
 import { useCanPin } from "@/hooks/useCanPin";
 import { useCanMakePermanent } from "@/hooks/useCanMakePermanent";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
-import { MsgTypeUrls } from "@/lib/tx";
+import { MsgTypeUrls, RepMsgTypeUrls } from "@/lib/tx";
+import { isAnonymousAddress } from "@/lib/shield";
+import { StakeTargetType } from "@/types/rep";
+import StakeOnTarget from "./StakeOnTarget";
 import { invalidatePost, invalidateReplies } from "@/lib/api";
 import ContentNotice from "@/components/content/ContentNotice";
 import { useOwnBody, useScannedBody } from "@/hooks/useScannedBody";
@@ -74,6 +77,7 @@ function ReplyItem({
   const [showReplyForm, setShowReplyForm] = useState(false);
   const [showEditForm, setShowEditForm] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [showStake, setShowStake] = useState(false);
   // Scanner display policy: plain text at once, media only once cleared.
   const format = bodyFormat(reply.content_type);
   const scanned = useScannedBody({
@@ -232,6 +236,14 @@ function ReplyItem({
       icon: ACTION_ICONS.eye,
     });
   }
+  if (connected && !isOwner && !isHidden && permits(RepMsgTypeUrls.Stake)) {
+    menuActions.push({
+      key: "stake",
+      label: showStake ? "Hide stake" : "Stake",
+      onClick: () => setShowStake((v) => !v),
+      icon: ACTION_ICONS.stake,
+    });
+  }
   if (connected && isEphemeral && canMakePermanent === true && permits(MsgTypeUrls.MakeReplyPermanent)) {
     menuActions.push({
       key: "permanent",
@@ -349,6 +361,19 @@ function ReplyItem({
             )}
             <ActionMenu items={menuActions} disabled={actionLoading} />
           </div>
+
+          {showStake && (
+            <StakeOnTarget
+              compact
+              defaultOpen
+              onClose={() => setShowStake(false)}
+              className="mt-2"
+              targetType={StakeTargetType.BLOG_REPLY_CONTENT}
+              targetId={reply.id}
+              owner={reply.creator}
+              renewal={isEphemeral && isAnonymousAddress(reply.creator) ? "blog" : null}
+            />
+          )}
 
           {bondedReplyIds?.has(reply.id) && (
             <AuthorBondPanel

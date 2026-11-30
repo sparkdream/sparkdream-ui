@@ -110,6 +110,8 @@ import type {
   GetStakeResponse,
   StakesByStakerResponse,
   StakesByTargetResponse,
+  ContentConvictionResponse,
+  StakePoolResponse,
   PendingStakeRewardsResponse,
   AuthorBondResponse,
   AuthorBondsByTypeResponse,
@@ -1543,6 +1545,26 @@ export async function stakesByTarget(
     `/sparkdream/rep/v1/stakes_by_target/${targetType}/${targetId}`,
     paginationParams(pagination)
   );
+}
+
+// Conviction behind one content target (4 blog post, 6 collection, 11 blog
+// reply): what the chain compares against conviction_renewal_threshold when an
+// anonymous item reaches expiry.
+export async function contentConviction(
+  targetType: number,
+  targetId: string
+): Promise<ContentConvictionResponse> {
+  return get<ContentConvictionResponse>(`/sparkdream/rep/v1/content_conviction/${targetType}/${targetId}`);
+}
+
+// Pooled MEMBER / TAG stakes. These targets have no numeric id, so
+// stakes_by_target cannot list them; the pool carries the total.
+export async function memberStakePool(member: string): Promise<StakePoolResponse> {
+  return get<StakePoolResponse>(`/sparkdream/rep/v1/member_stake_pool/${member}`);
+}
+
+export async function tagStakePool(tag: string): Promise<StakePoolResponse> {
+  return get<StakePoolResponse>(`/sparkdream/rep/v1/tag_stake_pool/${encodeURIComponent(tag)}`);
 }
 
 export async function pendingStakeRewards(stakeId: string): Promise<PendingStakeRewardsResponse> {

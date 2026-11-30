@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
+import { isAnonymousAddress } from "@/lib/shield";
 import type { Post, Reply } from "@/types/blog";
 import { PostStatus, contentTypeNumber } from "@/types/blog";
 import {
@@ -455,6 +458,15 @@ export default function DreamDetail({
         )}
 
         {!isDeleted && <AuthorBondPanel postId={post.id} />}
+        {!isDeleted && !isHidden && (
+          <StakeOnTarget
+            className="mt-4"
+            targetType={StakeTargetType.BLOG_CONTENT}
+            targetId={post.id}
+            owner={post.creator}
+            renewal={isEphemeral && isAnonymousAddress(post.creator) ? "blog" : null}
+          />
+        )}
       </article>
 
       {!isDeleted && (

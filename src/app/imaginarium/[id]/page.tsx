@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
+import { isAnonymousAddress } from "@/lib/shield";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import type { Post, Reply } from "@/types/blog";
@@ -381,6 +384,15 @@ export default function PostDetailPage() {
           <ReactionBar postId={post.id} minReplyTrustLevel={post.min_reply_trust_level} postCreator={post.creator} />
           <ActionMenu items={menuActions} disabled={actionLoading} />
         </div>
+        {!isDeleted && !isHidden && (
+          <StakeOnTarget
+            className="mt-4"
+            targetType={StakeTargetType.BLOG_CONTENT}
+            targetId={post.id}
+            owner={post.creator}
+            renewal={isEphemeral && isAnonymousAddress(post.creator) ? "blog" : null}
+          />
+        )}
       </article>
 
       {/* Replies section */}
