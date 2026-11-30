@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import ReputationScoresCard from "@/components/contribute/ReputationScoresCard";
 import type { ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -314,7 +315,6 @@ function MemberView({ address }: { address: string }) {
     const rest = BigInt(m.staked_dream) - listed;
     otherLocked = rest > BigInt(0) ? rest : null;
   }
-  const repTags = Object.entries(m?.reputation_scores || {});
 
   return (
     <div className="space-y-4">
@@ -579,21 +579,7 @@ function MemberView({ address }: { address: string }) {
       {/* Reputation and membership details */}
       {m && (
         <>
-          <div className="rounded-xl sd-hull-tile p-5">
-            <h3 className="text-sm font-semibold text-zinc-200">Reputation scores</h3>
-            {repTags.length === 0 ? (
-              <p className="mt-3 text-sm text-zinc-500">No reputation scores yet</p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {repTags.map(([tag, score]) => (
-                  <div key={tag} className="flex items-center justify-between rounded-lg bg-zinc-800/30 px-3 py-2">
-                    <span className="text-sm text-zinc-300">{tag}</span>
-                    <span className="font-mono text-sm text-indigo-400">{parseFloat(score).toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <ReputationScoresCard member={m} />
 
           <div className="rounded-xl sd-hull-tile p-5">
             <h3 className="text-sm font-semibold text-zinc-200">Details</h3>

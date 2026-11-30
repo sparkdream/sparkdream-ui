@@ -9,6 +9,10 @@ export interface RepMember {
   lifetime_burned: string;
   reputation_scores: Record<string, string>;
   lifetime_reputation: Record<string, string>;
+  /** Per-tag forum rep streamed by x/forum Back author (post conviction)
+   * stakes. Kept apart from reputation_scores; counts toward the
+   * PROVISIONAL and ESTABLISHED trust thresholds only. */
+  forum_rep_per_tag?: Record<string, string>;
   /** base64 ZK public key registered for anonymous actions (x/shield); absent until registered. */
   zk_public_key?: string;
   trust_level: string;

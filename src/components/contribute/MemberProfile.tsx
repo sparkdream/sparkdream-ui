@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import ReputationScoresCard from "@/components/contribute/ReputationScoresCard";
 import { useWallet } from "@/contexts/WalletContext";
 import { getCurrentSeason, getLatestBlockHeight, getRepMember, getRepParams } from "@/lib/api";
 import { licenseLabel, licenseUrl } from "@/lib/contentLicense";
@@ -176,8 +177,6 @@ export default function MemberProfile() {
     );
   }
 
-  const repTags = Object.entries(member.reputation_scores || {});
-
   // The chain answers an old (migrated-away) address with the moved record.
   const movedFrom = member.address !== address ? address : null;
 
@@ -230,21 +229,7 @@ export default function MemberProfile() {
       </div>
 
       {/* Reputation scores */}
-      <div className="rounded-xl sd-hull-tile p-5">
-        <h3 className="text-sm font-semibold text-zinc-200">Reputation scores</h3>
-        {repTags.length === 0 ? (
-          <p className="mt-3 text-sm text-zinc-500">No reputation scores yet</p>
-        ) : (
-          <div className="mt-3 space-y-2">
-            {repTags.map(([tag, score]) => (
-              <div key={tag} className="flex items-center justify-between rounded-lg bg-zinc-800/30 px-3 py-2">
-                <span className="text-sm text-zinc-300">{tag}</span>
-                <span className="font-mono text-sm text-indigo-400">{parseFloat(score).toFixed(2)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <ReputationScoresCard member={member} />
 
       {/* Details */}
       <div className="rounded-xl sd-hull-tile p-5">
