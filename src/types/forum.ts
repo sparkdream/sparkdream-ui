@@ -563,6 +563,12 @@ export interface ForumParams {
   // is how long the lock is held before MsgReleasePostConviction is allowed.
   min_post_conviction_stake: string;
   post_conviction_lock_seconds: string;
+  // Rep streamed to the author per whole DREAM per DAY (despite the name),
+  // split evenly across the post's tags; LegacyDec string. "0" disables accrual.
+  post_conviction_stream_rate_per_block?: string;
+  // Per-(author, tag, UTC day) ceiling on that rep, shared by every stake on
+  // the author's sparks; LegacyDec string, "0" = unlimited.
+  max_forum_rep_per_tag_per_epoch?: string;
   // Sentinel moderation rate caps + per-action slash (chain commit ca0508c).
   // Operations-Committee tunable. A stored "0" means unset → the chain falls
   // back to its compile-time default (shown in parens), so existing chains keep
