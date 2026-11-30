@@ -25,6 +25,13 @@ import { withDreamDenom } from "@/hooks/useDreamDenom";
  * The comparison is against live params, so once a proposal has executed its
  * changes read as already applied and the diff comes back empty. The caller
  * gets that stated rather than an empty box.
+ *
+ * An executed proposal whose diff is not empty did not leave the chain as it
+ * is now: a later proposal or a chain upgrade changed the module's params
+ * (an upgrade that adds params makes them read as zero in every older
+ * proposal). Those rows are then shown the other way round, as "the value
+ * this proposal set, and what the chain holds now", so a passed proposal
+ * never reads as a change still to come.
  */
 
 interface ParamDiffRow {
@@ -124,6 +131,12 @@ export default function ParamChangeDiff({
         </div>
       )}
 
+      {applied && rows.length > 0 && (
+        <div className="mb-1.5 text-xs text-zinc-500">
+          {`This proposal has already executed. ${rows.length === 1 ? "One param has" : `${rows.length} params have`} changed since, by a later proposal or a chain upgrade. Each row shows the value in this proposal, then the chain's current value.`}
+        </div>
+      )}
+
       {visible.length > 0 && (
         <ul className="space-y-1">
           {visible.map((row) => (
@@ -139,19 +152,22 @@ export default function ParamChangeDiff({
               </span>
               {row.list ? (
                 <span className="flex flex-col items-end gap-0.5 text-xs">
-                  {row.list.removed.length > 0 && (
+                  {/* Applied: the delta runs from this proposal to the chain
+                      now, so what the live list lacks was removed since and
+                      what it has beyond the proposal was added since. */}
+                  {(applied ? row.list.added : row.list.removed).length > 0 && (
                     <span className="text-zinc-500">
-                      Removed:{" "}
+                      {applied ? "Removed since" : "Removed"}:{" "}
                       <span className="line-through decoration-zinc-700">
-                        {row.list.removed.join(", ")}
+                        {(applied ? row.list.added : row.list.removed).join(", ")}
                       </span>
                     </span>
                   )}
-                  {row.list.added.length > 0 && (
+                  {(applied ? row.list.removed : row.list.added).length > 0 && (
                     <span className="text-zinc-500">
-                      Added:{" "}
+                      {applied ? "Added since" : "Added"}:{" "}
                       <span className="font-medium text-white">
-                        {row.list.added.join(", ")}
+                        {(applied ? row.list.removed : row.list.added).join(", ")}
                       </span>
                     </span>
                   )}
@@ -160,13 +176,23 @@ export default function ParamChangeDiff({
                   )}
                 </span>
               ) : (
-                <span className="flex items-baseline gap-1.5 text-xs">
-                  <span className="text-zinc-500 line-through decoration-zinc-700">
-                    {row.from}
+                applied ? (
+                  <span className="flex items-baseline gap-1.5 text-xs">
+                    <span className="text-zinc-500">{row.to}</span>
+                    <span className="text-zinc-600">&rarr;</span>
+                    <span className="text-zinc-300">
+                      {row.from} <span className="text-zinc-500">now</span>
+                    </span>
                   </span>
-                  <span className="text-zinc-600">&rarr;</span>
-                  <span className="font-medium text-white">{row.to}</span>
-                </span>
+                ) : (
+                  <span className="flex items-baseline gap-1.5 text-xs">
+                    <span className="text-zinc-500 line-through decoration-zinc-700">
+                      {row.from}
+                    </span>
+                    <span className="text-zinc-600">&rarr;</span>
+                    <span className="font-medium text-white">{row.to}</span>
+                  </span>
+                )
               )}
             </li>
           ))}
@@ -179,7 +205,7 @@ export default function ParamChangeDiff({
           onClick={() => setShowAll(true)}
           className="mt-1 text-xs text-indigo-400 hover:text-indigo-300"
         >
-          Show all {rows.length} changes
+          {applied ? `Show all ${rows.length}` : `Show all ${rows.length} changes`}
         </button>
       )}
     </div>
