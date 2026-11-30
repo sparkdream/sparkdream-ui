@@ -12,6 +12,7 @@ import {
   spendingAllowanceGrantMsg,
 } from "./grantMsgs";
 import { normalizeSignValue } from "./signText";
+import { partialUnstakeMsg } from "./stakeFunding";
 import { emptyMintPolicyState, mintPolicyToMsg } from "../components/artifacts/CreateClassForm";
 import { addSourceMsg, cancelRequestMsg, disputeCompletionMsg, requestCopyMsg } from "./storageMsgs";
 import {
@@ -80,6 +81,20 @@ test("amino-signed transactions carry the messages the app built", async () => {
     {
       label: "blog post",
       msgs: [{ typeUrl: "/sparkdream.blog.v1.MsgCreatePost", value: { creator: me, title: "t", body: "b", contentType: 1, tags: [] } }],
+    },
+    {
+      label: "stake covered by a partial unstake (FundFromStake), on a tag and on a blog reply",
+      // Built as StakeOnTarget / StakingPanel build them: the partial unstake
+      // first, then MsgStake with an int enum and a BigInt target_id.
+      msgs: [
+        partialUnstakeMsg(
+          me,
+          { id: "11", staker: me, target_type: "STAKE_TARGET_MEMBER", target_id: "0", target_identifier: me, amount: "99975000", created_at: "0", last_claimed_at: "0", reward_debt: "0" },
+          BigInt(3800000)
+        ),
+        { typeUrl: "/sparkdream.rep.v1.MsgStake", value: { staker: me, targetType: 3, targetId: BigInt(0), targetIdentifier: "art", amount: "5000000" } },
+        { typeUrl: "/sparkdream.rep.v1.MsgStake", value: { staker: me, targetType: 11, targetId: BigInt(42), targetIdentifier: "", amount: "2000" } },
+      ],
     },
     {
       label: "session-wrapped forum post",

@@ -9,6 +9,9 @@ import { useMyAliases } from "@/hooks/useMyAliases";
 import { useSessionPermits } from "@/hooks/useSessionPermits";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useStakeableDream } from "@/hooks/useStakeableDream";
+import { useFundingStakes } from "@/hooks/useFundingStakes";
+import FundFromStake, { resolveFunding } from "@/components/FundFromStake";
+import { nowSeconds, partialUnstakeMsg } from "@/lib/stakeFunding";
 import {
   contentConviction,
   getCollectParams,
@@ -112,6 +115,11 @@ export default function StakeOnTarget({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // Covering a shortfall from another stake needs MsgUnstake too (sessions).
+  const canFund = permits(RepMsgTypeUrls.Unstake);
+  const { fundingStakes, reloadFundingStakes } = useFundingStakes(open && isMember && canFund ? address : null);
+  const [fundId, setFundId] = useState<string | null>(null);
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [threshold, setThreshold] = useState(0);
 
   useEffect(() => {
@@ -203,6 +211,18 @@ export default function StakeOnTarget({
   const belowMin = micro !== null && micro > BigInt(0) && minStake > BigInt(0) && micro < minStake;
   const overAvailable = !useMax && micro !== null && stakeable !== null && micro > stakeable.available;
   const overCap = !useMax && micro !== null && capLeft !== null && micro > capLeft && !overAvailable;
+  const minDuration = Number(stakeable?.params.min_stake_duration_seconds ?? 0) || 0;
+  const destination = { targetType, targetId, targetIdentifier };
+  const shortfall = overAvailable && micro !== null && stakeable ? micro - stakeable.available : BigInt(0);
+  const funding = resolveFunding({
+    stakes: fundingStakes,
+    shortfall,
+    minDurationSeconds: minDuration,
+    nowSec,
+    exclude: destination,
+    selectedId: fundId,
+  });
+  const funded = overAvailable && funding.source !== null;
 
   // Why the viewer can't stake here, if they can't. Not connected or not a
   // member: no button at all, the totals still show.
@@ -219,16 +239,29 @@ export default function StakeOnTarget({
     try {
       let value = micro;
       const fresh = await refresh();
-      if (fresh) {
-        if (useMax) {
-          value = spendable !== null && spendable < fresh.available ? spendable : fresh.available;
-          setAmount(microToInput(value));
-        } else if (value > fresh.available) {
-          return; // the inline message explains it
-        }
+      if (fresh && useMax) {
+        value = spendable !== null && spendable < fresh.available ? spendable : fresh.available;
+        setAmount(microToInput(value));
       }
       if (value <= BigInt(0)) return;
+      // Whatever the free DREAM can't cover comes from the chosen stake, in
+      // this same tx, sized against the balance just re-read.
+      const free = fresh?.available ?? stakeable?.available ?? null;
+      const msgs = [];
+      if (free !== null && value > free) {
+        const { source } = resolveFunding({
+          stakes: fundingStakes,
+          shortfall: value - free,
+          minDurationSeconds: minDuration,
+          nowSec: nowSeconds(),
+          exclude: destination,
+          selectedId: fundId,
+        });
+        if (!source || !canFund) return; // the inline message explains it
+        msgs.push(partialUnstakeMsg(address, source, value - free));
+      }
       await signAndBroadcast([
+        ...msgs,
         {
           typeUrl: RepMsgTypeUrls.Stake,
           value: {
@@ -247,6 +280,8 @@ export default function StakeOnTarget({
       setAmount("");
       setUseMax(false);
       setDone(true);
+      setFundId(null);
+      if (msgs.length) void reloadFundingStakes();
       const [next] = await Promise.all([fetchTotals(), refresh()]);
       if (next) setTotals(next);
     } catch (err) {
@@ -366,7 +401,7 @@ export default function StakeOnTarget({
             <button
               type="button"
               onClick={handleStake}
-              disabled={submitting || !amount || amountInvalid || belowMin || overAvailable || overCap}
+              disabled={submitting || !amount || amountInvalid || belowMin || (overAvailable && !funded) || overCap}
               className="sd-btn sd-btn-primary"
             >
               {submitting ? "Staking..." : "Stake"}
@@ -398,10 +433,25 @@ export default function StakeOnTarget({
               The minimum stake is {formatMicroDream(minStake.toString())} {dream}.
             </p>
           )}
-          {overAvailable && (
+          {funded && stakeable && (
+            <FundFromStake
+              stakes={fundingStakes}
+              shortfall={shortfall}
+              minDurationSeconds={minDuration}
+              nowSec={nowSec}
+              exclude={destination}
+              selectedId={fundId}
+              onSelect={setFundId}
+              free={stakeable.available}
+              dream={dream}
+            />
+          )}
+          {overAvailable && !funded && (
             <p className="text-red-400">
-              That is more than your available {dream}. Locked {dream}{" "}
-              can&apos;t be staked again.
+              That is more than your available {dream}
+              {fundingStakes
+                ? ", and none of your member, tag or project stakes is large enough to cover the rest."
+                : "."}
             </p>
           )}
           {overCap && capLeft !== null && (

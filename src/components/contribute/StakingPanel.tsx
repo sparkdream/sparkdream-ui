@@ -23,6 +23,9 @@ import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
 import { formatMicroDream, microToInput, toMicro } from "@/lib/stakeAmount";
 import { useStakeableDream } from "@/hooks/useStakeableDream";
+import FundFromStake, { resolveFunding } from "@/components/FundFromStake";
+import { FUNDING_TARGET_TYPES, isMature, nowSeconds, partialUnstakeMsg, spellDuration } from "@/lib/stakeFunding";
+import { useSessionPermits } from "@/hooks/useSessionPermits";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 
 interface TargetOption {
@@ -31,6 +34,15 @@ interface TargetOption {
 }
 
 const formatDream = formatMicroDream;
+
+// Stakes that earn DREAM rewards (x/rep IsRewardBearingType). Settling one
+// before min_stake_duration_seconds forfeits what it has earned.
+const REWARD_BEARING_TYPES = new Set<string>([
+  StakeTargetType.INITIATIVE,
+  StakeTargetType.PROJECT,
+  StakeTargetType.MEMBER,
+  StakeTargetType.TAG,
+]);
 
 // What the New stake form offers. Author bonds are left out: the chain only
 // attaches them at posting time and refuses them through MsgStake
@@ -87,6 +99,14 @@ export default function StakingPanel() {
   // Set by the Max button, cleared by typing: stake whatever is available at
   // submit time instead of the figure that was on screen when it was pressed.
   const [stakeMax, setStakeMax] = useState(false);
+  // Source stake for a shortfall (see FundFromStake); null = best candidate.
+  const [fundId, setFundId] = useState<string | null>(null);
+  // Partial unstake: the open row and its amount (DREAM, decimal string).
+  const [unstakeOpen, setUnstakeOpen] = useState<string | null>(null);
+  const [unstakeAmount, setUnstakeAmount] = useState("");
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const permits = useSessionPermits();
+  const minDuration = Number(stakeable?.params.min_stake_duration_seconds ?? 0) || 0;
 
   const fetchAvailable = useCallback(
     async (): Promise<bigint | null> => (await refreshStakeable())?.available ?? null,
@@ -226,18 +246,29 @@ export default function StakingPanel() {
       // Re-read the balance: the figure on screen may predate an epoch
       // boundary or a lock taken elsewhere.
       const fresh = await fetchAvailable();
-      if (fresh !== null) {
-        if (stakeMax) {
-          micro = fresh;
-          setFormAmount(microToInput(fresh));
-        } else if (micro !== null && micro > fresh) {
-          // The inline message under the field now explains why.
-          return;
-        }
+      if (fresh !== null && stakeMax) {
+        micro = fresh;
+        setFormAmount(microToInput(fresh));
       }
       if (micro === null || micro <= BigInt(0)) return;
       const amount = micro.toString();
-      await signAndBroadcast([{
+      // Whatever the free DREAM can't cover comes from the chosen stake, in
+      // this same tx, sized against the balance just re-read.
+      const free = fresh ?? available;
+      const fundMsgs = [];
+      if (free !== null && micro > free) {
+        const { source } = resolveFunding({
+          stakes: fundingStakes,
+          shortfall: micro - free,
+          minDurationSeconds: minDuration,
+          nowSec: nowSeconds(),
+          exclude: formDestination,
+          selectedId: fundId,
+        });
+        if (!source) return; // the inline message under the field explains it
+        fundMsgs.push(partialUnstakeMsg(address, source, micro - free));
+      }
+      await signAndBroadcast([...fundMsgs, {
         typeUrl: RepMsgTypeUrls.Stake,
         value: {
           staker: address,
@@ -264,6 +295,7 @@ export default function StakingPanel() {
       setFormTargetIdentifier("");
       setFormAmount("");
       setStakeMax(false);
+      setFundId(null);
       await Promise.all([fetchStakes(), fetchAvailable()]);
     } catch (err) {
       console.error("Stake failed:", err);
@@ -321,6 +353,7 @@ export default function StakingPanel() {
         typeUrl: RepMsgTypeUrls.Unstake,
         value: { staker: address, stakeId: BigInt(stakeId), amount },
       }]);
+      setUnstakeOpen(null);
       await Promise.all([fetchStakes(), fetchAvailable()]);
     } catch (err) {
       console.error("Unstake failed:", err);
@@ -332,7 +365,27 @@ export default function StakingPanel() {
 
   const amountMicro = formAmount ? toMicro(formAmount) : null;
   const amountInvalid = formAmount !== "" && (amountMicro === null || amountMicro <= BigInt(0));
-  const overAvailable = available !== null && amountMicro !== null && amountMicro > available;
+  const overAvailable = !stakeMax && available !== null && amountMicro !== null && amountMicro > available;
+  const formDestination = {
+    targetType: formTargetType,
+    targetId: formTargetId,
+    targetIdentifier: formTargetIdentifier,
+  };
+  const fundingStakes = permits(RepMsgTypeUrls.Unstake)
+    ? stakes.filter((st) => FUNDING_TARGET_TYPES.has(st.target_type))
+    : null;
+  const formShortfall =
+    overAvailable && amountMicro !== null && available !== null ? amountMicro - available : BigInt(0);
+  const formFunded =
+    overAvailable &&
+    resolveFunding({
+      stakes: fundingStakes,
+      shortfall: formShortfall,
+      minDurationSeconds: minDuration,
+      nowSec,
+      exclude: formDestination,
+      selectedId: fundId,
+    }).source !== null;
 
   const showIdDropdown = ID_DROPDOWN_TYPES.has(formTargetType);
   const showIdentifierDropdown = IDENTIFIER_DROPDOWN_TYPES.has(formTargetType);
@@ -473,9 +526,25 @@ export default function StakingPanel() {
             {amountInvalid && (
               <p className="text-xs text-red-400">Enter a valid amount greater than 0</p>
             )}
-            {overAvailable && (
+            {formFunded && available !== null && (
+              <FundFromStake
+                stakes={fundingStakes}
+                shortfall={formShortfall}
+                minDurationSeconds={minDuration}
+                nowSec={nowSec}
+                exclude={formDestination}
+                selectedId={fundId}
+                onSelect={setFundId}
+                free={available}
+                dream={dream}
+              />
+            )}
+            {overAvailable && !formFunded && (
               <p className="text-xs text-red-400">
-                That is more than your available {dream}. Locked {dream} cannot be staked again.
+                That is more than your available {dream}
+                {fundingStakes
+                  ? ", and none of your member, tag or project stakes is large enough to cover the rest."
+                  : "."}
               </p>
             )}
             {stakeError && (
@@ -487,7 +556,7 @@ export default function StakingPanel() {
               <button
                 type="button"
                 onClick={handleStake}
-                disabled={submitting || !formAmount || amountInvalid || overAvailable}
+                disabled={submitting || !formAmount || amountInvalid || (overAvailable && !formFunded)}
                 className="sd-btn sd-btn-primary"
               >
                 {submitting ? "Staking..." : "Stake"}
@@ -553,14 +622,76 @@ export default function StakingPanel() {
                     {actionLoading === `compound-${s.id}` ? "..." : "Compound"}
                   </button>
                   <button
-                    onClick={() => handleUnstake(s.id, s.amount)}
+                    onClick={() => {
+                      if (unstakeOpen === s.id) {
+                        setUnstakeOpen(null);
+                      } else {
+                        setUnstakeOpen(s.id);
+                        setUnstakeAmount(microToInput(BigInt(s.amount || "0")));
+                        setActionError(null);
+                      }
+                    }}
                     disabled={actionLoading === `unstake-${s.id}`}
                     className="rounded-lg border border-red-800 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-900/20 disabled:opacity-50"
                   >
-                    {actionLoading === `unstake-${s.id}` ? "..." : "Unstake"}
+                    {unstakeOpen === s.id ? "Cancel" : "Unstake"}
                   </button>
                 </div>
               </div>
+              {unstakeOpen === s.id &&
+                (() => {
+                  const held = BigInt(s.amount || "0");
+                  const want = toMicro(unstakeAmount);
+                  const invalid = want === null || want <= BigInt(0);
+                  const tooMuch = want !== null && want > held;
+                  const forfeits =
+                    REWARD_BEARING_TYPES.has(s.target_type) && !isMature(s, minDuration, nowSec);
+                  return (
+                    <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3 text-xs text-zinc-500">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={unstakeAmount}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v === "" || /^\d*\.?\d*$/.test(v)) setUnstakeAmount(v);
+                          }}
+                          aria-label={`Amount to unstake (${dream})`}
+                          className="w-36 rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-1.5 text-sm text-zinc-200 focus:border-indigo-500 focus:outline-none"
+                        />
+                        <span>of {formatDream(s.amount)} {dream}</span>
+                        <button
+                          type="button"
+                          onClick={() => setUnstakeAmount(microToInput(held))}
+                          className="text-indigo-400 transition-colors hover:text-indigo-300"
+                        >
+                          All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => want !== null && handleUnstake(s.id, want.toString())}
+                          disabled={invalid || tooMuch || actionLoading === `unstake-${s.id}`}
+                          className="ml-auto rounded-lg border border-red-800 px-2.5 py-1 text-xs text-red-400 transition-colors hover:bg-red-900/20 disabled:opacity-50"
+                        >
+                          {actionLoading === `unstake-${s.id}` ? "..." : "Unstake"}
+                        </button>
+                      </div>
+                      {tooMuch && <p className="text-red-400">That is more than this stake holds.</p>}
+                      {!invalid && !tooMuch && want !== null && want < held && (
+                        <p>
+                          {formatDream((held - want).toString())} {dream} stays staked here.
+                        </p>
+                      )}
+                      {forfeits && (
+                        <p className="text-amber-400">
+                          This stake is under {spellDuration(minDuration)} old, so unstaking any of it
+                          now forfeits the rewards it has earned.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               {actionError?.id === s.id && (
                 <p className="mt-2 text-xs text-red-400">{actionError.message}</p>
               )}
