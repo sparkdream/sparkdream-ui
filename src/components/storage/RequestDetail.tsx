@@ -22,6 +22,10 @@ import {
 } from "@/types/storage";
 import { CARD, SessionNotice, StatusBadge, useStorageSetup } from "./shared";
 import StoredImage from "./StoredImage";
+import CopyProgress from "./CopyProgress";
+import Link from "next/link";
+import { useStorageCopy } from "@/hooks/useStorageCopy";
+import { isOpen } from "@/types/storage";
 import { arweaveGateway } from "@/lib/contentScan/media";
 
 type CopyCheck =
@@ -95,6 +99,15 @@ export default function RequestDetail({ id, onBack }: { id: string; onBack: () =
       .catch(setError);
   }, [id]);
   useEffect(load, [load]);
+  // A request in progress is read again by itself, so its page never needs a
+  // reload to show the next step.
+  const moving = !!request && isOpen(request);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setInterval(load, 20_000);
+    return () => clearInterval(timer);
+  }, [moving, load]);
+  const copyState = useStorageCopy(request?.sha256 ?? "");
 
   const act = (key: string, msg: StorageMsg) =>
     tx.run(key, async () => {
@@ -252,6 +265,39 @@ export default function RequestDetail({ id, onBack }: { id: string; onBack: () =
           </div>
         )}
       </section>
+
+      {(pending || claimed || completed) && (
+        <section className={`${CARD} space-y-3`}>
+          <h3 className="text-sm font-semibold text-white">Progress</h3>
+          <CopyProgress state={copyState} />
+          {completed && (
+            <p className="text-xs text-zinc-500">
+              The copy is made and can be used. For about a day any member can still dispute it, and it is then
+              settled{r.settle_at ? <> (<BlockEta height={r.settle_at} fallback={`block ${r.settle_at}`} />)</> : null}. Nothing
+              more is needed from you.
+            </p>
+          )}
+          <p className="text-xs text-zinc-600">This page updates by itself.</p>
+        </section>
+      )}
+
+      {(completed || settled) && r.locator && (
+        <section className={`${CARD} space-y-2`}>
+          <h3 className="text-sm font-semibold text-white">Record</h3>
+          <p className="text-sm text-zinc-400">
+            Requested by <NameOrAddress address={r.requester} />
+            {r.created_at ? <> at block {r.created_at}</> : null}
+            {r.completed_at ? <>, copied at block {r.completed_at}</> : null}
+            {r.operator ? <> by <NameOrAddress address={r.operator} /></> : null}. The file on Arweave is tagged with the
+            same hash, so the copy can be found from either record.
+          </p>
+          {mine && r.content_type?.startsWith("image/") && !withheld && (
+            <Link href={`/imaginarium?write=1&copy=${requestId(r)}`} className="sd-btn sd-btn-secondary inline-block w-fit">
+              Write a dream with this image
+            </Link>
+          )}
+        </section>
+      )}
 
       {r.sha256 && r.content_type?.startsWith("image/") && (
         <StoredImage

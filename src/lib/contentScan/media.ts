@@ -11,7 +11,17 @@ import { sha256Hex } from "./protocol";
 
 export type ImageLoad =
   | { ok: true; url: string }
-  | { ok: false; reason: "unsupported" | "blocked" | "timeout" | "mismatch" | "no-crypto" | "error" };
+  | { ok: false; reason: "unsupported" | "blocked" | "timeout" | "mismatch" | "no-crypto" | "error"; /** The HTTP status, when the host answered with a refusal. */ status?: number };
+
+/**
+ * Whether a failed load says the file is not at its address any more: the
+ * host answered "not there", or served a different file. A server error, a
+ * rate limit, a timeout or an unreachable host says nothing about the file.
+ */
+export function imageGone(res: ImageLoad): boolean {
+  if (res.ok) return false;
+  return res.reason === "mismatch" || (res.reason === "error" && (res.status === 404 || res.status === 410));
+}
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // For the whole download, headers and body. Gateways for content-addressed
@@ -44,7 +54,7 @@ export async function fetchTarget(uri: string): Promise<string> {
   return id ? (await arweaveGateway()).replace("{id}", id) : uri;
 }
 
-type Fetched = { ok: true; url: string } | { ok: false; reason: Exclude<ImageLoad, { ok: true }>["reason"] };
+type Fetched = { ok: true; url: string } | { ok: false; reason: Exclude<ImageLoad, { ok: true }>["reason"]; status?: number };
 
 /** Fetch `target` and make a blob URL of it, only if its bytes hash to `sha256`. */
 async function fetchVerified(target: string, sha256: string): Promise<Fetched> {
@@ -61,7 +71,7 @@ async function fetchVerified(target: string, sha256: string): Promise<Fetched> {
     // CORS refusal and network failure look the same from here.
     return { ok: false, reason: timedOut(err) ? "timeout" : "blocked" };
   }
-  if (!res.ok) return { ok: false, reason: "error" };
+  if (!res.ok) return { ok: false, reason: "error", status: res.status };
   const declared = Number(res.headers.get("content-length") || 0);
   if (declared > MAX_IMAGE_BYTES) return { ok: false, reason: "error" };
   // The body arrives after fetch() resolves, so the timeout or a dropped

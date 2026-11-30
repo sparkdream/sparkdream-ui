@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useWallet } from "@/contexts/WalletContext";
 import { MsgTypeUrls } from "@/lib/tx";
@@ -19,6 +19,10 @@ import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { labelBody } from "@/lib/mediaLabels";
 import { describeTxError } from "@/lib/errors";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { useChainConfig } from "@/contexts/ChainConfigContext";
+import { LostImagesNotice, WaitingCopiesPanel, useDraftCopies, useLostImages } from "@/components/storage/DraftCopies";
+import { clearDraft, editScope, loadDraft, saveDraft, type DraftCopy } from "@/lib/dreamDraft";
+import { invalidateStorage } from "@/lib/storageApi";
 
 interface EditPostFormProps {
   post: Post;
@@ -26,7 +30,7 @@ interface EditPostFormProps {
 
 export default function EditPostForm({ post }: EditPostFormProps) {
   const router = useRouter();
-  const { address, connected, signAndBroadcast } = useWallet();
+  const { address, connected, signAndBroadcast, sessionActive } = useWallet();
   const { isMine } = useMyAliases();
   const [title, setTitle] = useState(post.title);
   const [body, setBody] = useState(post.body);
@@ -39,6 +43,83 @@ export default function EditPostForm({ post }: EditPostFormProps) {
   const [error, setError] = useState<string | null>(null);
   // An image picked in the image box but not yet placed in the body.
   const [imagePending, setImagePending] = useState(false);
+  // The permanent copies asked for in this edit, and the unsaved edit itself,
+  // kept in this browser so that waiting for a copy survives a closed tab
+  // (as CreatePostForm does for a new dream).
+  const { config: chain } = useChainConfig();
+  const scope = editScope(String(post.id));
+  const [copies, setCopies] = useState<DraftCopy[]>([]);
+  const draftCopies = useDraftCopies(body, copies);
+  const { withDream, holding } = draftCopies;
+  const { lost, recheck: recheckImages } = useLostImages(body, contentType);
+  const draftOwner = address ? `${chain.chainId}|${address}|${scope}` : null;
+  const [draftRead, setDraftRead] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
+  // The save still waiting for its delay (written at once when the form
+  // closes or the account changes), and whether saving is over: the edit was
+  // saved to the chain or discarded, and nothing may bring the draft back.
+  const pendingSave = useRef<(() => void) | null>(null);
+  const draftDone = useRef(false);
+  useEffect(() => {
+    if (!address || draftRead === draftOwner) return;
+    // Another account's unsaved edit goes under its own key first.
+    pendingSave.current?.();
+    const d = loadDraft(chain.chainId, address, scope);
+    if (d) {
+      setTitle(d.title);
+      setBody(d.body);
+      setContentType(d.contentType);
+      setTags(d.tags);
+      setMinReplyTrustLevel(d.minReplyTrustLevel);
+      if (typeof d.repliesEnabled === "boolean") setRepliesEnabled(d.repliesEnabled);
+      setCopies(d.copies);
+      setRestored(true);
+    } else if (draftRead !== null) {
+      // The account changed and this one kept nothing: back to the published
+      // dream, or the other account's edit and copies would be saved as this one's.
+      setTitle(post.title);
+      setBody(post.body);
+      setContentType(contentTypeNumber(post.content_type));
+      setTags(post.tags || []);
+      setMinReplyTrustLevel(post.min_reply_trust_level);
+      setRepliesEnabled(!!post.replies_enabled);
+      setCopies([]);
+      setRestored(false);
+      setError(null);
+    }
+    setDraftRead(draftOwner);
+    // The published dream is only what the form goes back to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address, chain.chainId, scope, draftOwner, draftRead]);
+  // Only an edit that differs from the published dream, or has a copy on its
+  // way, is worth keeping.
+  const changed =
+    title !== post.title ||
+    body !== post.body ||
+    contentType !== contentTypeNumber(post.content_type) ||
+    repliesEnabled !== !!post.replies_enabled ||
+    minReplyTrustLevel !== post.min_reply_trust_level ||
+    tags.join("\n") !== (post.tags || []).join("\n");
+  useEffect(() => {
+    if (!address || draftRead !== draftOwner) return;
+    const save = () => {
+      pendingSave.current = null;
+      if (draftDone.current) return;
+      if (changed || copies.length > 0) {
+        saveDraft(chain.chainId, address, { title, body, contentType, tags, minReplyTrustLevel, authorBond: "", repliesEnabled, copies }, scope);
+      } else clearDraft(chain.chainId, address, scope);
+    };
+    pendingSave.current = save;
+    const timer = setTimeout(save, 400);
+    return () => clearTimeout(timer);
+  }, [address, chain.chainId, scope, draftOwner, draftRead, changed, title, body, contentType, tags, minReplyTrustLevel, repliesEnabled, copies]);
+  // "Closing keeps your changes": what was typed just before leaving is written too.
+  useEffect(() => () => pendingSave.current?.(), []);
+  const discardEdit = () => {
+    draftDone.current = true;
+    if (address) clearDraft(chain.chainId, address, scope);
+    router.push(`/imaginarium/${post.id}`);
+  };
   const canCreateTags = useCanCreateTags(address);
   const { tags: availableTags, loading: loadingTags, refresh: refreshTags } = useTagRegistry();
   const dream = useDreamDenom();
@@ -53,9 +134,10 @@ export default function EditPostForm({ post }: EditPostFormProps) {
     bondAllowed: false,
   });
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent, opts: { withoutWaiting?: boolean } = {}) => {
     e.preventDefault();
     if (!connected || !title.trim() || !body.trim() || imagePending) return;
+    if ((holding && !opts.withoutWaiting) || lost.length > 0) return;
     if (mediaGate.blockReason) {
       setError(mediaGate.blockReason);
       return;
@@ -72,14 +154,23 @@ export default function EditPostForm({ post }: EditPostFormProps) {
       // newly typed tag that isn't yet in the registry is pre-created via
       // MsgCreateTag — same pattern as CreatePostForm.
       const tagMsgs = buildCreateTagMsgs(address!, tags, availableTags);
+      // The requests for copies that go with the edit, in the same transaction.
+      const copyMsgs = await draftCopies.requestMsgs(address!);
+      if (copyMsgs.length > 0 && sessionActive) {
+        throw new Error(
+          "The request for the permanent copy can't be signed with a session key. Switch off session mode and save with your main wallet, or take the image out."
+        );
+      }
       await signAndBroadcast([
         ...tagMsgs,
+        ...copyMsgs,
         {
           typeUrl: MsgTypeUrls.UpdatePost,
           value: {
             creator: address,
             title: title.trim(),
-            body: body.trim(),
+            // Each copy that exists and was checked here is named by its own address.
+            body: draftCopies.finalBody(body.trim()),
             // post id is uint64; pass BigInt so sparkdreamjs's amino override
             // `!== BigInt(0)` survives strict equality (Number !== BigInt is
             // always true, which would sign "id":"0" for any zero id and
@@ -92,6 +183,9 @@ export default function EditPostForm({ post }: EditPostFormProps) {
           },
         },
       ]);
+      if (copyMsgs.length > 0) invalidateStorage();
+      draftDone.current = true;
+      clearDraft(chain.chainId, address!, scope);
       invalidatePost(post.id);
       invalidatePostsLists(address!);
       if (tagMsgs.length > 0) refreshTags();
@@ -113,6 +207,11 @@ export default function EditPostForm({ post }: EditPostFormProps) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {restored && (
+        <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 py-3 text-sm text-zinc-300">
+          These are the changes you had not saved, kept in this browser.
+        </div>
+      )}
       <div>
         <label htmlFor="title" className="mb-1.5 block text-sm font-medium text-zinc-300">
           Title
@@ -163,7 +262,14 @@ export default function EditPostForm({ post }: EditPostFormProps) {
           {body.length} characters
         </p>
         <div className="mt-2">
-          <ImageInsert body={body} onChange={setBody} textareaRef={bodyRef} onPendingChange={setImagePending} />
+          <ImageInsert
+            body={body}
+            onChange={setBody}
+            textareaRef={bodyRef}
+            onPendingChange={setImagePending}
+            copyModes
+            onCopy={(c) => setCopies((prev) => [...prev.filter((p) => p.sha256 !== c.sha256), c])}
+          />
         </div>
         <BodyImagePreviews text={body} format={bodyFormat(contentType)} />
       </div>
@@ -221,6 +327,17 @@ export default function EditPostForm({ post }: EditPostFormProps) {
         </div>
       </div>
 
+      <LostImagesNotice lost={lost} body={body} onChange={setBody} onRestored={recheckImages} />
+
+      <WaitingCopiesPanel copies={draftCopies} what="changes" />
+
+      {withDream.some((c) => c.maxFee) && (
+        <p className="text-xs text-zinc-500">
+          {withDream.filter((c) => c.maxFee).length === 1 ? "The request for the permanent copy is" : "The requests for the permanent copies are"} sent and
+          paid when you save, in the same signature. A session key can&apos;t sign it.
+        </p>
+      )}
+
       <MediaWriteNotice flags={mediaFlags} gate={mediaGate} noun="dream" />
 
       {imagePending && (
@@ -240,19 +357,40 @@ export default function EditPostForm({ post }: EditPostFormProps) {
       <div className="flex items-center gap-3">
         <button
           type="submit"
-          disabled={submitting || !title.trim() || !body.trim() || !!mediaGate.blockReason || imagePending}
+          disabled={submitting || !title.trim() || !body.trim() || !!mediaGate.blockReason || imagePending || holding || lost.length > 0}
           className="sd-btn sd-btn-primary"
         >
-          {submitting ? "Saving..." : "Save changes"}
+          {submitting ? "Saving..." : holding ? "Waiting for the copy" : "Save changes"}
         </button>
+        {holding && (
+          <button
+            type="button"
+            disabled={submitting || !title.trim() || !body.trim() || !!mediaGate.blockReason || imagePending || lost.length > 0}
+            onClick={(e) => void handleSubmit(e, { withoutWaiting: true })}
+            className="text-sm text-zinc-300 underline transition-colors hover:text-white disabled:opacity-50"
+          >
+            Save now without waiting
+          </button>
+        )}
         <button
           type="button"
           onClick={() => router.push(`/imaginarium/${post.id}`)}
           className="sd-btn sd-btn-secondary"
         >
-          Cancel
+          {changed || copies.length > 0 ? "Close" : "Cancel"}
         </button>
+        {(changed || copies.length > 0) && (
+          <button type="button" onClick={discardEdit} className="text-sm text-zinc-500 transition-colors hover:text-red-300">
+            Discard changes
+          </button>
+        )}
       </div>
+      {(changed || copies.length > 0) && (
+        <p className="text-xs text-zinc-600">
+          Closing keeps your changes in this browser. Discarding them never removes a permanent copy that was asked
+          for: it is kept and stays public.
+        </p>
+      )}
     </form>
   );
 }

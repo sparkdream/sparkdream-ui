@@ -1,4 +1,4 @@
-import { bodyPreviewText, splitBodyImages } from "@/lib/contentScan/bodyImages";
+import { bodyPreviewText, splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
 import { htmlBodyImages, htmlPreviewText } from "@/lib/contentScan/htmlBody";
 import { ContentType, contentTypeNumber } from "@/types/blog";
 
@@ -26,10 +26,12 @@ const PREVIEW_SOURCE_CHARS = 4000;
 export const MAX_FORMATTED_CHARS = 20_000;
 
 /** The images a body embeds, in order. */
-export function bodyImages(text: string, format?: BodyFormat | null): { uri: string; alt: string }[] {
+export function bodyImages(text: string, format?: BodyFormat | null): { uri: string; alt: string; copy?: CopyLink }[] {
   if (format === "html") return htmlBodyImages(text);
-  const out: { uri: string; alt: string }[] = [];
-  for (const s of splitBodyImages(text)) if (s.type === "image") out.push({ uri: s.uri, alt: s.alt });
+  const out: { uri: string; alt: string; copy?: CopyLink }[] = [];
+  for (const s of splitBodyImages(text)) {
+    if (s.type === "image") out.push(s.copy ? { uri: s.uri, alt: s.alt, copy: s.copy } : { uri: s.uri, alt: s.alt });
+  }
   return out;
 }
 

@@ -4,8 +4,11 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useWallet } from "@/contexts/WalletContext";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
-import { buildImageMarkdown } from "@/lib/contentScan/bodyImages";
-import { loadUploadPolicy, uploadBlob, uploadImage, type UploadPolicy } from "@/lib/imageUpload/client";
+import { buildCopyImageMarkdown, buildImageMarkdown } from "@/lib/contentScan/bodyImages";
+import { loadUploadPolicy, uploadBlob, uploadImage, type UploadPolicy, type Uploaded } from "@/lib/imageUpload/client";
+import { rememberUpload } from "@/lib/imageUpload/myUploads";
+import { copyArweaveUri } from "@/lib/storageCopy";
+import type { DraftCopy } from "@/lib/dreamDraft";
 import { sessionAllowsUpload } from "@/lib/imageUpload/policy";
 import { fitImage, type PreparedImage, type ProfileType } from "@/lib/imagePrepare";
 import { getStorageRequestByHash, invalidateStorage, quoteStorageFee } from "@/lib/storageApi";
@@ -29,10 +32,15 @@ type Source = "upload" | "link";
  * member perk: the site stores it once a content scanner has cleared it) or
  * linked from wherever it is already hosted. Either way the chain stores
  * only the address. An uploaded image can also get a permanent copy
- * (x/storage): the member signs the request with their wallet, a bonded
- * operator makes the copy in the background from the uploaded file, and the
- * dream shows the uploaded image straight away.
+ * (x/storage), of the picture at its full resolution or of the smaller image
+ * the dream shows. The image then goes in linked to the copied file, with
+ * that file's hash, which is how a reader finds the copy from the dream. A
+ * bonded operator makes the copy; the dream is published once it exists, or
+ * straight away with the copy made in the background, as the member chooses.
  */
+
+/** Which permanent copy to keep of an uploaded picture. */
+type Keep = "none" | "full" | "small";
 
 /** What a permanent copy of the picked file would be and cost. */
 interface CopyPlan {
@@ -48,7 +56,8 @@ export default function ImageInsert({
   onChange,
   textareaRef,
   anonymous = false,
-  onPermanentCopy,
+  onCopy,
+  copyModes = false,
   onPendingChange,
 }: {
   body: string;
@@ -58,9 +67,14 @@ export default function ImageInsert({
    *  names its requester on chain, which would tie the member's address to
    *  the image, so it isn't offered. */
   anonymous?: boolean;
-  /** Called with an image's address once a permanent-copy request by this
-   *  member names it, so the form can keep it out of an anonymous dream. */
-  onPermanentCopy?: (url: string) => void;
+  /** Called with each permanent copy this member asks for here, so the form
+   *  can follow it, send its request with the dream, and keep the image out
+   *  of an anonymous dream. */
+  onCopy?: (copy: DraftCopy) => void;
+  /** The form can hold a dream back until its copies exist and can send a
+   *  copy's request with the dream. Without it the request is signed here,
+   *  when the image is added. */
+  copyModes?: boolean;
   /** Called when an image is picked or typed here but not yet in the body
    *  (or no longer so). Publishing then would leave the image out without a
    *  word, so the form holds its publish button until it is added or cancelled. */
@@ -75,7 +89,10 @@ export default function ImageInsert({
   const [url, setUrl] = useState("");
   const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [permanent, setPermanent] = useState(false);
+  const [keep, setKeep] = useState<Keep>("none");
+  // Publish once the copy exists (the default), or now with the copy made in
+  // the background.
+  const [waitForCopy, setWaitForCopy] = useState(true);
   const [step, setStep] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,21 +146,28 @@ export default function ImageInsert({
   // The request for a permanent copy pays a fee, which a session key can
   // never sign (x/session forbids it), so copies need the member's own wallet.
   const permanentOffered = canUpload && ownWallet && copiesOn && !anonymous;
-  const keepForever = permanent && permanentOffered;
+  const kept: Keep = permanentOffered ? keep : "none";
+  const keepForever = kept !== "none";
+  const maxSmallBytes = policy?.max_bytes ?? 0;
+  const maxSmallSide = policy?.max_side ?? 0;
 
-  // With "keep a permanent copy" ticked, the picked file is prepared for the
-  // storage profile here, at its full size unless that is more than the
-  // storage network or this site takes, so its size, and so its price, is
-  // known before anything is uploaded or signed.
+  // With a permanent copy chosen, the picked file is prepared for the
+  // storage profile here, so its size, and so its price, is known before
+  // anything is uploaded or signed: at its full resolution unless that is
+  // more than the storage network or this site takes, or, for the smaller
+  // copy, as the image the dream itself shows.
   useEffect(() => {
     setPlan(null);
     setPlanError(null);
-    if (!keepForever || !file || !backend || !copyMaxBytes) return;
+    if (kept === "none" || !file || !backend || !copyMaxBytes) return;
     let live = true;
     (async () => {
       const types = PROFILE.filter((t) => backendType(backend, t));
-      const kept = Math.min(copyMaxBytes, ...types.map((t) => Number(backendType(backend, t)!.max_size)));
-      const prepared = await fitImage(file, { maxBytes: kept, maxSide: Infinity, types });
+      const networkMax = Math.min(...types.map((t) => Number(backendType(backend, t)!.max_size)));
+      const prepared =
+        kept === "small"
+          ? await fitImage(file, { maxBytes: Math.min(maxSmallBytes, networkMax), maxSide: maxSmallSide, types })
+          : await fitImage(file, { maxBytes: Math.min(copyMaxBytes, networkMax), maxSide: Infinity, types });
       const existing = (await getStorageRequestByHash(backend.name, prepared.sha256))?.request ?? null;
       const quote = existing
         ? null
@@ -153,7 +177,7 @@ export default function ImageInsert({
     return () => {
       live = false;
     };
-  }, [keepForever, file, backend, copyMaxBytes]);
+  }, [kept, file, backend, copyMaxBytes, maxSmallBytes, maxSmallSide]);
 
   // Fees are in micro units of the display denom, like every amount here.
   const feeLabel = plan?.quote ? `${formatSpark(plan.quote.total)} ${config.displayDenom}` : "";
@@ -211,30 +235,61 @@ export default function ImageInsert({
     const who = { chainId: config.chainId, address, signer: signerAddress ?? undefined };
     try {
       setStep("Checking and uploading…");
-      // The dream always shows the small image, so it loads quickly for
-      // readers. It is uploaded first: whatever happens to the permanent
-      // copy after this, the image is inserted and nothing is thrown away.
-      const done = await uploadImage(file, who);
+      let done: Uploaded;
+      // The copy this image links to, when one is asked for and nothing went wrong.
+      let linked: { target: string; sha256: string } | null = null;
+      if (kept === "small" && plan) {
+        // One file: the image the dream shows is the file that is copied.
+        const blob = new Blob([plan.prepared.bytes as BlobPart], { type: plan.prepared.contentType });
+        done = await uploadBlob(blob, who);
+        if (done.sha256 !== plan.prepared.sha256) throw new Error("The site stored a different file than the one prepared.");
+        // So this browser shows its own image at once (myUploads.ts).
+        rememberUpload(done.url, done.sha256);
+      } else {
+        // The dream always shows the small image, so it loads quickly for
+        // readers. It is uploaded first: whatever happens to the permanent
+        // copy after this, the image is inserted and nothing is thrown away.
+        done = await uploadImage(file, who);
+      }
       if (keepForever) {
         if (!plan || !backend) throw new Error("The permanent copy is still being prepared. Try again in a moment.");
         const { prepared, existing, quote } = plan;
         const later = "You can still request the copy from the Storage page.";
-        if (existing) {
-          if (existing.requester === address) onPermanentCopy?.(done.url);
-        } else if (!quote) {
-          copyNote = `The image was added, but the fee for its permanent copy could not be read. ${later}`;
-        } else {
-          try {
-            // The full-size file the operator copies from. The site keeps it
-            // only until the copy is made.
-            setStep("Uploading the full-size picture…");
+        try {
+          let sourceUrl = done.url;
+          if (kept === "full") {
+            // The full-resolution file the operator copies from. The site
+            // keeps it only until the copy is made.
+            setStep("Uploading the full-resolution picture…");
             const full = await uploadBlob(new Blob([prepared.bytes as BlobPart], { type: prepared.contentType }), {
               ...who,
               kind: "copy",
             });
             if (full.sha256 !== prepared.sha256) throw new Error("the site stored a different file than the one prepared");
-            const bad = sourceUrlProblem(full.url, storageParams?.max_url_bytes ?? 512);
-            if (bad) throw new Error(`the file's address can't be used. ${bad}`);
+            rememberUpload(full.url, full.sha256);
+            sourceUrl = full.url;
+          }
+          const bad = sourceUrlProblem(sourceUrl, storageParams?.max_url_bytes ?? 512);
+          if (bad) throw new Error(`the file's address can't be used. ${bad}`);
+          const copy: DraftCopy = {
+            sha256: prepared.sha256,
+            backend: backend.name,
+            displayUrl: done.url,
+            sourceUrl,
+            sizeBytes: prepared.bytes.length,
+            contentType: prepared.contentType,
+            mode: copyModes && !waitForCopy ? "now" : "wait",
+          };
+          // A copy that already exists is named by its own address.
+          let target = existing ? copyArweaveUri({ request: existing, backend, withheld: false }) ?? sourceUrl : sourceUrl;
+          if (existing) {
+            // Someone already asked for a copy of these exact bytes: nothing to pay or sign.
+          } else if (!quote) {
+            throw new Error("the fee for the copy could not be read");
+          } else if (copy.mode === "now") {
+            // The request goes with the dream, in the one transaction that publishes it.
+            copy.maxFee = quote.total;
+          } else {
             setStep("Waiting for your signature…");
             await signAndBroadcast([
               requestCopyMsg({
@@ -243,22 +298,23 @@ export default function ImageInsert({
                 sha256: prepared.sha256,
                 sizeBytes: prepared.bytes.length,
                 contentType: prepared.contentType,
-                url: full.url,
+                url: sourceUrl,
                 // The quote is the ceiling: if the price rose since, the
                 // chain refuses instead of charging more.
                 maxFee: quote.total,
               }),
             ]);
             invalidateStorage();
-            // The request shows the same picture next to this address.
-            onPermanentCopy?.(done.url);
-          } catch (err) {
-            copyNote = `The image was added, but the permanent copy wasn't requested: ${errorMessage(err) || "the request failed"}. ${later}`;
+            target = sourceUrl;
           }
+          linked = { target, sha256: prepared.sha256 };
+          onCopy?.(copy);
+        } catch (err) {
+          copyNote = `The image was added, but the permanent copy wasn't requested: ${errorMessage(err) || "the request failed"}. ${later}`;
         }
       }
       setQuotaLine(`${done.used} of ${done.quota} uploads used this week.`);
-      const md = buildImageMarkdown(done.url, description);
+      const md = linked ? buildCopyImageMarkdown(done.url, description, linked) : buildImageMarkdown(done.url, description);
       if (!md) throw new Error("The uploaded image's address can't be used here.");
       place(md);
       setNotice(copyNote);
@@ -393,30 +449,49 @@ export default function ImageInsert({
       </div>
 
       {active === "upload" && canUpload && backend && copiesOn && (
-        <div className="space-y-1">
-          <label className="flex items-start gap-2 text-xs text-zinc-300">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={keepForever}
-              disabled={busy || !permanentOffered}
-              onChange={(e) => setPermanent(e.target.checked)}
-            />
-            <span>
-              Keep a permanent copy on {backend.name === "arweave" ? "Arweave" : backend.name}.{" "}
-              <span className="text-zinc-500">
-                {!ownWallet
-                  ? "Not available with a session key: the request pays a fee, which needs your own wallet."
-                  : anonymous
-                  ? "Not available for anonymous dreams: the request would show your address."
-                  : "The copy keeps the picture at its full size, while your dream shows a smaller version right away. A bonded operator makes the copy in the background. You sign the request with your wallet, which is public. A permanent copy can never be deleted or changed, by you or anyone else."}
+        <fieldset className="space-y-1.5" disabled={busy}>
+          <legend className="mb-1 text-xs font-medium text-zinc-300">
+            Permanent copy on {backend.name === "arweave" ? "Arweave" : backend.name}
+          </legend>
+          {!permanentOffered && (
+            <p className="text-xs text-zinc-500">
+              {!ownWallet
+                ? "Not available with a session key: the request pays a fee, which needs your own wallet."
+                : "Not available for anonymous dreams: the request would show your address."}
+            </p>
+          )}
+          {(
+            [
+              ["none", "No permanent copy", ""],
+              ["full", "Keep a full resolution copy", "Your original, kept for good. Your dream shows a smaller version that links to it."],
+              ["small", "Keep only a smaller copy", `The reduced image your dream shows${maxSmallSide ? ` (up to ${maxSmallSide.toLocaleString()} px)` : ""}, not your original. Costs less.`],
+            ] as [Keep, string, string][]
+          ).map(([value, label, detail]) => (
+            <label key={value} className="flex items-start gap-2 text-xs text-zinc-300">
+              <input
+                type="radio"
+                name="imageKeep"
+                className="mt-0.5"
+                checked={kept === value}
+                disabled={!permanentOffered}
+                onChange={() => setKeep(value)}
+              />
+              <span>
+                {label}
+                {detail && <span className="text-zinc-500"> {detail}</span>}
               </span>
-            </span>
-          </label>
-          {keepForever && file && !plan && !planError && <p className="pl-5 text-xs text-zinc-500">Preparing the copy…</p>}
-          {keepForever && planError && <p className="pl-5 text-xs text-red-400">{planError}</p>}
+            </label>
+          ))}
+          {keepForever && (
+            <p className="text-xs text-zinc-500">
+              A bonded operator makes the copy. You sign the request with your wallet, which is public. A permanent
+              copy can never be deleted or changed, by you or anyone else.
+            </p>
+          )}
+          {keepForever && file && !plan && !planError && <p className="text-xs text-zinc-500">Preparing the copy…</p>}
+          {keepForever && planError && <p className="text-xs text-red-400">{planError}</p>}
           {keepForever && plan && (
-            <p className="pl-5 text-xs text-zinc-400">
+            <p className="text-xs text-zinc-400">
               The copy is kept as {plan.prepared.contentType === "image/png" ? "PNG" : "JPEG"}, {plan.prepared.width} x{" "}
               {plan.prepared.height}, {formatBytes(plan.prepared.bytes.length)}, with no metadata or transparency.{" "}
               {plan.existing ? (
@@ -424,24 +499,49 @@ export default function ImageInsert({
               ) : plan.quote ? (
                 <>
                   Costs {feeLabel}: {formatSpark(plan.quote.copy_fee)} for the copy, returned if it is not made, and{" "}
-                  {formatSpark(plan.quote.request_fee)} request fee, burned now.
+                  {formatSpark(plan.quote.request_fee)} request fee, burned when the request is sent.
                 </>
               ) : null}
             </p>
           )}
           {keepForever && plan && !plan.existing && backend && (
-            <div className="pl-5 pt-1">
+            <div className="pt-1">
               <OperatorFunds backend={backend} sizeBytes={plan.prepared.bytes.length} compact />
             </div>
           )}
-        </div>
+          {keepForever && copyModes && !plan?.existing && (
+            <div className="space-y-1.5 pt-2">
+              <p className="text-xs font-medium text-zinc-300">When to publish</p>
+              <label className="flex items-start gap-2 text-xs text-zinc-300">
+                <input type="radio" name="imagePublish" className="mt-0.5" checked={waitForCopy} onChange={() => setWaitForCopy(true)} />
+                <span>
+                  Publish after the copy is confirmed.{" "}
+                  <span className="text-zinc-500">
+                    You sign and pay for the copy now. What you have written is saved in this browser and you publish
+                    it once the copy exists, usually in about half an hour, so it names the copy from the start. The
+                    copy is kept even if you never publish.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-xs text-zinc-300">
+                <input type="radio" name="imagePublish" className="mt-0.5" checked={!waitForCopy} onChange={() => setWaitForCopy(false)} />
+                <span>
+                  Publish now, copy in the background.{" "}
+                  <span className="text-zinc-500">
+                    The request is sent and paid with your dream, in one signature. Nothing is paid if you don&apos;t publish.
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+        </fieldset>
       )}
 
       {active === "upload" ? (
         <p className="text-xs text-zinc-500">
           The picture is made smaller in your browser, which also removes its location and camera details, and
           saved as a still image. A content scanner checks it before it is stored, which can take a few
-          seconds.{keepForever ? " The full-size picture for the permanent copy is checked the same way and kept here only until the copy is made." : ""} Your wallet asks you to sign once per session. Nothing is sent onchain until you publish.
+          seconds.{kept === "full" ? " The full-resolution picture for the permanent copy is checked the same way and kept here only until the copy is made." : ""} Your wallet asks you to sign once per session.{keepForever && (waitForCopy || !copyModes) ? "" : " Nothing is sent onchain until you publish."}
         </p>
       ) : (
         <>
@@ -477,7 +577,11 @@ export default function ImageInsert({
             disabled={!file || busy || !canUpload || (keepForever && !plan)}
             className="sd-btn sd-btn-secondary"
           >
-            {busy ? step || "Working…" : keepForever && feeLabel ? `Upload, pay ${feeLabel} and insert` : "Upload and insert"}
+            {busy
+              ? step || "Working…"
+              : keepForever && feeLabel && !(copyModes && !waitForCopy)
+                ? `Upload, pay ${feeLabel} and insert`
+                : "Upload and insert"}
           </button>
         ) : (
           <button type="button" onClick={insertLink} disabled={!url.trim()} className="sd-btn sd-btn-secondary">

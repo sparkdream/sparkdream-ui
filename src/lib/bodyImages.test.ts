@@ -197,3 +197,69 @@ test("a body nested thousands deep is flattened, never thrown on", () => {
   // A long body's preview is worked out from its start only.
   assert.ok(previewText("**a ".repeat(50_000), { format: "markdown" }).length < 4100);
 });
+
+// ---- Images linked to their permanent copy ------------------------------------
+
+const SHA = "079bb3a25cb9618feefee405d90c444882e9cdfad73020cd970017ae1ef8532f";
+const AR = "ar://6gMYGFrjFU4t5Z8gv9K9dGeDdfD9yArnFV2BvTsPyCk";
+
+test("an image linked to its permanent copy is one image segment carrying the copy", async () => {
+  const { buildCopyImageMarkdown } = await import("./contentScan/bodyImages");
+  const md = buildCopyImageMarkdown("https://img.test/img/small.webp", "a cat", { target: AR, sha256: SHA });
+  assert.equal(md, `[![a cat](https://img.test/img/small.webp)](${AR} "sha256:${SHA}")`);
+  assert.deepEqual(splitBodyImages(`before\n${md}\nafter`), [
+    { type: "text", text: "before" },
+    { type: "image", uri: "https://img.test/img/small.webp", alt: "a cat", copy: { target: AR, sha256: SHA } },
+    { type: "text", text: "after" },
+  ]);
+  // The scanners' pattern still finds the image inside the link.
+  const scanner = /(?:\b(?:src|poster|srcset|href)\s*=\s*["']?|!\[[^\]]*\]\()\s*((?:https?|ipfs|ar):\/\/[^\s"'()<>]+)/gi;
+  assert.deepEqual([...md!.matchAll(scanner)].map((m) => m[1]), ["https://img.test/img/small.webp"]);
+  assert.equal(firstImage(md!)?.uri, "https://img.test/img/small.webp");
+  assert.equal(bodyPreviewText(`${md}\nhello`), "[image: a cat] hello");
+});
+
+test("a linked image without a hash title, or with a bad one, stays as it was written", () => {
+  for (const body of [
+    "[![a](https://a.test/1.png)](https://a.test/full.png)",
+    `[![a](https://a.test/1.png)](https://a.test/full.png "sha256:${SHA.slice(1)}")`,
+    `[![a](https://a.test/1.png)](http://a.test/full.png "sha256:${SHA}")`,
+  ]) {
+    const segs = splitBodyImages(body);
+    assert.deepEqual(segs[0], { type: "text", text: "[" }, body);
+    assert.deepEqual(segs[1], { type: "image", uri: "https://a.test/1.png", alt: "a" }, body);
+  }
+});
+
+test("a copy link is pointed at the copy once it exists, and only that one", async () => {
+  const { buildCopyImageMarkdown, retargetCopyLink, bodyCopyLinks } = await import("./contentScan/bodyImages");
+  const other = "a".repeat(64);
+  const one = buildCopyImageMarkdown("https://img.test/img/1.webp", "", { target: `https://img.test/src/${SHA}.png`, sha256: SHA })!;
+  const two = buildCopyImageMarkdown("https://img.test/img/2.webp", "", { target: `https://img.test/src/${other}.png`, sha256: other })!;
+  const body = `${one}\ntext\n${two}`;
+  const next = retargetCopyLink(body, SHA, AR);
+  assert.deepEqual(bodyCopyLinks(next), [
+    { target: AR, sha256: SHA, uri: "https://img.test/img/1.webp" },
+    { target: `https://img.test/src/${other}.png`, sha256: other, uri: "https://img.test/img/2.webp" },
+  ]);
+  assert.equal(retargetCopyLink(body, SHA, "javascript:alert(1)"), body);
+  assert.equal(buildCopyImageMarkdown("https://img.test/img/1.webp", "", { target: "http://x.test/a", sha256: SHA }), null);
+});
+
+test("an HTML body's images carry their copy, written as Markdown or as a link around the image", () => {
+  const md = `[![a cat](https://img.test/img/small.webp)](${AR} "sha256:${SHA}")`;
+  assert.deepEqual(htmlBodyImages(`<p>hi</p>${md}`), [
+    { uri: "https://img.test/img/small.webp", alt: "a cat", copy: { target: AR, sha256: SHA } },
+  ]);
+  const html = `<a href="${AR}" title="sha256:${SHA}"> <img src="https://img.test/img/small.webp" alt="a cat"> </a>`;
+  assert.deepEqual(htmlBodyImages(html), [
+    { uri: "https://img.test/img/small.webp", alt: "a cat", copy: { target: AR, sha256: SHA } },
+  ]);
+  // A link around an image without the hash title, or around more than the image, is an ordinary link.
+  assert.deepEqual(htmlBodyImages(`<a href="${AR}"><img src="https://img.test/img/small.webp" alt="a cat"></a>`), [
+    { uri: "https://img.test/img/small.webp", alt: "a cat" },
+  ]);
+  assert.deepEqual(htmlBodyImages(`<a href="${AR}" title="sha256:${SHA}">see <img src="https://img.test/img/small.webp" alt=""></a>`), [
+    { uri: "https://img.test/img/small.webp", alt: "" },
+  ]);
+});

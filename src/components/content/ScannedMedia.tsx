@@ -72,7 +72,16 @@ const RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
  * Either way the verified blob URL is handed back. When the site operator
  * has turned images off (CONTENT_IMAGES_DISABLED) nothing loads.
  */
-export function ImageLoadBar({ uri, onLoaded }: { uri: string; onLoaded: (blobUrl: string) => void }) {
+export function ImageLoadBar({
+  uri,
+  onLoaded,
+  onFailed,
+}: {
+  uri: string;
+  onLoaded: (blobUrl: string) => void;
+  /** Told when the image can't be loaded from its address, after the quiet retries. */
+  onFailed?: () => void;
+}) {
   const verdict = useVerdict({ uri });
   const [auto] = useAutoLoadImages();
   const [busy, setBusy] = useState(false);
@@ -96,8 +105,10 @@ export function ImageLoadBar({ uri, onLoaded }: { uri: string; onLoaded: (blobUr
   const autoLoading = canLoad && (auto || own) && !failure;
 
   const onLoadedRef = useRef(onLoaded);
+  const onFailedRef = useRef(onFailed);
   useEffect(() => {
     onLoadedRef.current = onLoaded;
+    onFailedRef.current = onFailed;
   });
 
   useEffect(() => {
@@ -115,7 +126,10 @@ export function ImageLoadBar({ uri, onLoaded }: { uri: string; onLoaded: (blobUr
           if (res.ok) onLoadedRef.current(res.url);
           else if (RETRYABLE.has(res.reason) && n < RETRY_DELAYS_MS.length) {
             timer = setTimeout(() => attempt(n + 1), RETRY_DELAYS_MS[n]);
-          } else setFailed({ key: `${uri}|${sha256}`, message: LOAD_ERRORS[res.reason] });
+          } else {
+            setFailed({ key: `${uri}|${sha256}`, message: LOAD_ERRORS[res.reason] });
+            onFailedRef.current?.();
+          }
         });
     };
     attempt(0);
@@ -149,7 +163,10 @@ export function ImageLoadBar({ uri, onLoaded }: { uri: string; onLoaded: (blobUr
     const res = await loadVerifiedImage(uri, sha256).catch((): ImageLoad => ({ ok: false, reason: "error" }));
     setBusy(false);
     if (res.ok) onLoaded(res.url);
-    else setFailed({ key, message: LOAD_ERRORS[res.reason] });
+    else {
+      setFailed({ key, message: LOAD_ERRORS[res.reason] });
+      onFailed?.();
+    }
   };
 
   return (

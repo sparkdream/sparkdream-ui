@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useWallet } from "@/contexts/WalletContext";
+import { useDraftCopyWatch } from "@/hooks/useDraftCopyWatch";
+import { useOpenCopyCount } from "@/hooks/useOpenCopyCount";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useDisplayName } from "@/hooks/useDisplayName";
 import CopyableAddress from "@/components/CopyableAddress";
@@ -19,6 +21,8 @@ type NavLeaf = {
   external?: boolean;
   /** Draws attention to this entry (and a dot on its group's icon trigger). */
   alert?: boolean;
+  /** A passing notice, not a place of its own: never shown as the current page. */
+  notice?: boolean;
 };
 type NavGroup = { id: string; label: string; items: NavLeaf[] };
 
@@ -309,6 +313,7 @@ function Dropdown({
   const { ref, open, setOpen } = useDropdown<HTMLDivElement>();
   const hasActive = group.items.some(
     (i) => {
+      if (i.notice) return false;
       const path = i.href.split("?")[0];
       return activeHref === path || activeHref.startsWith(path + "/");
     }
@@ -387,6 +392,10 @@ export default function Header() {
   const { config } = useChainConfig();
   const { name } = useDisplayName(address);
   const claimable = useClaimablePayments(signerAddress);
+  // A dream kept in this browser that waits for its permanent copies.
+  const draftCopies = useDraftCopyWatch(config.chainId, address);
+  // Copies of this member's still being made, whatever asked for them.
+  const openCopies = useOpenCopyCount(address);
 
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -394,16 +403,39 @@ export default function Header() {
     () => ({
       ...SYSTEM_GROUP,
       items: [
-        ...SYSTEM_GROUP.items.map((it) =>
-          it.href === "/permissions" && claimable > 0
-            ? {
+        ...SYSTEM_GROUP.items.flatMap((it): NavLeaf[] => {
+          if (it.href === "/permissions" && claimable > 0) {
+            return [
+              {
                 ...it,
                 href: "/permissions?tab=received",
                 desc: `${claimable} payment${claimable === 1 ? "" : "s"} ready to claim`,
                 alert: true,
-              }
-            : it
-        ),
+              },
+            ];
+          }
+          if (it.href !== "/storage") return [it];
+          const storage = openCopies > 0 ? { ...it, desc: `${openCopies} ${openCopies === 1 ? "copy" : "copies"} being made` } : it;
+          if (draftCopies.state === "none") return [storage];
+          // The draft that waits for a copy gets its own entry, so "Permanent
+          // copies" still goes to the Storage page the draft's form points to.
+          return [
+            {
+              href: draftCopies.href,
+              label: "Your draft",
+              desc: draftCopies.state === "ready" ? "Your dream is ready to publish" : "A copy for your dream is being made",
+              alert: draftCopies.state === "ready",
+              notice: true,
+              icon: (
+                <svg className="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </svg>
+              ),
+            },
+            storage,
+          ];
+        }),
         {
           href: config.explorerUrl,
           label: "Block explorer",
@@ -419,7 +451,7 @@ export default function Header() {
         },
       ],
     }),
-    [config.explorerUrl, claimable]
+    [config.explorerUrl, claimable, draftCopies.state, draftCopies.href, openCopies]
   );
 
   const isActive = (href: string) => {
@@ -623,7 +655,7 @@ function MobileMenu({
       <Link
         key={l.href}
         href={l.href}
-        className={`sd-mobile-link${isActive(l.href) ? " active" : ""}`}
+        className={`sd-mobile-link${!l.notice && isActive(l.href) ? " active" : ""}`}
         onClick={onClose}
       >
         {l.icon}

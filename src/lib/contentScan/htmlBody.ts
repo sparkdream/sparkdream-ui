@@ -1,6 +1,6 @@
 import { fromHtml } from "hast-util-from-html";
 import type { Element, ElementContent, RootContent } from "hast";
-import { splitBodyImages } from "@/lib/contentScan/bodyImages";
+import { splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
 
 // An HTML body reduced to the formatting this site renders
 // (docs/content-scanning.md §6). The body is parsed as a browser would parse
@@ -17,7 +17,7 @@ import { splitBodyImages } from "@/lib/contentScan/bodyImages";
 
 export type HtmlNode =
   | { type: "text"; text: string }
-  | { type: "image"; uri: string; alt: string }
+  | { type: "image"; uri: string; alt: string; copy?: CopyLink }
   | { type: "element"; tag: HtmlTag; children: HtmlNode[]; href?: string; start?: number; colSpan?: number; rowSpan?: number };
 
 export type HtmlTag =
@@ -98,10 +98,22 @@ function spanOf(value: unknown): number | undefined {
 export function parseHtmlBody(raw: string, opts: { title?: string } = {}): HtmlNode[] {
   const subjects = scannerUris(raw);
 
-  const image = (uri: string, alt: string): HtmlNode =>
+  const image = (uri: string, alt: string, copy?: CopyLink): HtmlNode =>
     subjects.has(uri)
-      ? { type: "image", uri, alt: alt.trim() }
+      ? copy
+        ? { type: "image", uri, alt: alt.trim(), copy }
+        : { type: "image", uri, alt: alt.trim() }
       : { type: "text", text: alt.trim() ? `[image: ${alt.trim()}]` : "[image]" };
+
+  // An image linked to its permanent copy, written as HTML: a link around
+  // nothing but the image, whose title carries the copied file's hash
+  // (bodyImages.ts has the Markdown form).
+  const copyOf = (el: Element): CopyLink | undefined => {
+    const href = typeof el.properties?.href === "string" ? el.properties.href.trim() : "";
+    const title = typeof el.properties?.title === "string" ? el.properties.title.trim() : "";
+    const sha = /^sha256:([0-9a-f]{64})$/.exec(title)?.[1];
+    return sha && /^(?:https:\/\/|ar:\/\/)[^\t\n\f\r "'()<>]+$/.test(href) ? { target: href, sha256: sha } : undefined;
+  };
 
   // `kept` counts the kept elements above; `seen` every source element, so
   // the walk itself stays shallow whatever the parser produced.
@@ -112,7 +124,7 @@ export function parseHtmlBody(raw: string, opts: { title?: string } = {}): HtmlN
       if (n.type === "text") {
         // An image written as a Markdown link (what the composer inserts).
         if (inPre) out.push({ type: "text", text: n.value });
-        else for (const s of splitBodyImages(n.value)) out.push(s.type === "text" ? s : image(s.uri, s.alt));
+        else for (const s of splitBodyImages(n.value)) out.push(s.type === "text" ? s : image(s.uri, s.alt, s.copy));
         continue;
       }
       if (n.type !== "element") continue;
@@ -124,6 +136,17 @@ export function parseHtmlBody(raw: string, opts: { title?: string } = {}): HtmlN
         const alt = typeof el.properties?.alt === "string" ? el.properties.alt : "";
         out.push(image(src, alt));
         continue;
+      }
+      if (name === "a") {
+        const copy = copyOf(el);
+        const inside = el.children.filter((c) => c.type !== "text" || c.value.trim() !== "");
+        const only = inside.length === 1 && inside[0].type === "element" ? (inside[0] as Element) : null;
+        if (copy && only && only.tagName.toLowerCase() === "img") {
+          const src = typeof only.properties?.src === "string" ? only.properties.src.trim() : "";
+          const alt = typeof only.properties?.alt === "string" ? only.properties.alt : "";
+          out.push(image(src, alt, copy));
+          continue;
+        }
       }
       const tag = kept < MAX_DEPTH ? KEEP[name] : undefined;
       let children = walk(el.children, inPre || name === "pre", tag ? kept + 1 : kept, seen + 1);
@@ -171,11 +194,11 @@ export function hasHtmlImage(nodes: HtmlNode[]): boolean {
 }
 
 /** The images an HTML body embeds, in order. */
-export function htmlBodyImages(raw: string): { uri: string; alt: string }[] {
-  const out: { uri: string; alt: string }[] = [];
+export function htmlBodyImages(raw: string): { uri: string; alt: string; copy?: CopyLink }[] {
+  const out: { uri: string; alt: string; copy?: CopyLink }[] = [];
   const walk = (nodes: HtmlNode[]) => {
     for (const n of nodes) {
-      if (n.type === "image") out.push({ uri: n.uri, alt: n.alt });
+      if (n.type === "image") out.push(n.copy ? { uri: n.uri, alt: n.alt, copy: n.copy } : { uri: n.uri, alt: n.alt });
       else if (n.type === "element") walk(n.children);
     }
   };

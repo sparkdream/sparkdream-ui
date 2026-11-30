@@ -41,7 +41,7 @@ test("an image that no longer loads is read from its permanent copy, checked by 
 
     // No request for the hash: the first failure stands.
     const none = await loadVerifiedImage(`https://images.test/img/${other}.png`, other);
-    assert.deepEqual(none, { ok: false, reason: "error" });
+    assert.deepEqual(none, { ok: false, reason: "error", status: 404 });
   } finally {
     globalThis.fetch = realFetch;
   }

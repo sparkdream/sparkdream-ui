@@ -20,9 +20,20 @@ import type {
 const PREFIX = "storage|";
 const TTL = { ttl: 15_000, swr: false };
 
+const changeListeners = new Set<() => void>();
+
 /** Drop every cached storage read. Call after any x/storage broadcast. */
 export function invalidateStorage(): void {
   invalidate(PREFIX);
+  for (const l of changeListeners) l();
+}
+
+/** Told after a storage transaction from this page, so a count of requests can be read again. */
+export function subscribeStorageChanges(onChange: () => void): () => void {
+  changeListeners.add(onChange);
+  return () => {
+    changeListeners.delete(onChange);
+  };
 }
 
 export async function getStorageParams(): Promise<StorageParams> {

@@ -113,6 +113,29 @@ function ImaginariumPageInner() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterRestored, setFilterRestored] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  // `?write=1` opens the form on the draft kept in this browser (the header's
+  // "ready to publish" notice links here); with `&copy=<id>` it starts a dream
+  // from an image that already has a permanent copy (the Storage page).
+  const writeParam = searchParams.get("write") === "1";
+  const copyParam = searchParams.get("copy");
+  const fromCopy = writeParam && copyParam && /^\d+$/.test(copyParam) ? copyParam : undefined;
+  useEffect(() => {
+    if (writeParam) setShowCreate(true);
+  }, [writeParam]);
+  // The params are taken off once they have done their work. Left in the
+  // address, a later link to `?write=1` would change nothing and not open the
+  // form, and `copy` would add its image again to every new dream. Written
+  // with replaceState, as the dream links below are.
+  const dropParams = (...names: string[]) => {
+    const url = new URL(window.location.href);
+    if (!names.some((n) => url.searchParams.has(n))) return;
+    for (const n of names) url.searchParams.delete(n);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  };
+  const closeCreate = () => {
+    setShowCreate(false);
+    dropParams("write", "copy");
+  };
 
   const [feedOpen, setFeedOpen] = useLocalStorageBoolean("imaginarium-feed-open", true);
   const [trustOpen, setTrustOpen] = useLocalStorageBoolean("imaginarium-trust-open", true);
@@ -631,8 +654,10 @@ function ImaginariumPageInner() {
         />
       ) : showCreate ? (
         <CreatePostForm
-          onCreated={() => setShowCreate(false)}
-          onCancel={() => setShowCreate(false)}
+          fromCopy={fromCopy}
+          onFromCopyAdded={() => dropParams("copy")}
+          onCreated={closeCreate}
+          onCancel={closeCreate}
         />
       ) : (
         <>

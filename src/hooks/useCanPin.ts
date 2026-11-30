@@ -23,10 +23,7 @@ const TRUST_RANK: Record<string, number> = {
 export function useCanPin(address: string | null | undefined): boolean | null {
   const [allowed, setAllowed] = useState<boolean | null>(null);
   useEffect(() => {
-    if (!address) {
-      setAllowed(null);
-      return;
-    }
+    if (!address) return;
     let cancelled = false;
     Promise.all([loadRepMember(address), getParams()])
       .then(([member, paramsRes]) => {

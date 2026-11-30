@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import type { ReactNode, Ref } from "react";
 import Image from "next/image";
 
@@ -150,12 +150,18 @@ const BTN_SPARKS = [
 ] as const;
 
 // hydration: render disabled-with-no-tooltip on first paint (matching SSR),
-// then swap in the real values via a post-mount effect. `suppressHydration
+// then swap in the real values once hydration is done. `suppressHydration
 // Warning` covers a residual React 19 diff that reports `disabled` as
 // null-vs-true even though the SSR HTML carries `disabled=""`.
+const noSubscription = () => () => {};
+
 function PrimaryActionButton({ action }: { action: PrimaryAction }) {
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  // false on the server and during hydration, true from the next render on.
+  const hydrated = useSyncExternalStore(
+    noSubscription,
+    () => true,
+    () => false,
+  );
   const effectiveDisabled = hydrated ? !!action.disabled : true;
   const effectiveTitle = hydrated ? action.title : undefined;
   return (

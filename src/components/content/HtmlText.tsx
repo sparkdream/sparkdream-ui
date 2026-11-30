@@ -47,7 +47,7 @@ function draw(nodes: HtmlNode[], images: boolean): ReactNode[] {
     if (n.type === "text") return n.text;
     if (n.type === "image") {
       return images ? (
-        <BodyImage key={`${i}|${n.uri}`} uri={n.uri} alt={n.alt} />
+        <BodyImage key={`${i}|${n.uri}`} uri={n.uri} alt={n.alt} copy={n.copy} />
       ) : (
         <span key={i}>{n.alt ? `[image: ${n.alt}]` : "[image]"}</span>
       );

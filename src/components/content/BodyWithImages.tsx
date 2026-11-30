@@ -1,11 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useAutoLoadImages } from "@/hooks/useAutoLoadImages";
+import { useStorageCopy } from "@/hooks/useStorageCopy";
 import { useMyUpload } from "@/hooks/useMyUpload";
 import { useVerdict } from "@/hooks/useVerdict";
 import { ImageLoadBar } from "@/components/content/ScannedMedia";
 import MarkdownText from "@/components/content/MarkdownText";
-import { splitBodyImages } from "@/lib/contentScan/bodyImages";
+import { splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
+import { arweaveGateway, loadVerifiedImage } from "@/lib/contentScan/media";
+import { copyFetchTarget, copyMade, requestHref } from "@/lib/storageCopy";
 import { bodyImages, type BodyFormat } from "@/lib/contentScan/bodyFormat";
 
 // A body that has already passed the scanner display policy (useScannedBody),
@@ -15,28 +20,138 @@ import { bodyImages, type BodyFormat } from "@/lib/contentScan/bodyFormat";
 // (docs/content-scanning.md §6). With `markdown`, the text between images is
 // formatted as Markdown (MarkdownText), which fetches nothing either.
 
-export function BodyImage({ uri, alt }: { uri: string; alt: string }) {
+export function BodyImage({ uri, alt, copy }: { uri: string; alt: string; copy?: CopyLink }) {
   const [src, setSrc] = useState<string | null>(null);
+  // The copied file, once loaded: the full-size picture, or the picture
+  // itself when the address the dream shows it from no longer serves it.
+  const [full, setFull] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const shown = full ?? src;
   return (
     <figure className="my-3">
-      {src ? (
+      {shown ? (
         // A verified blob URL, so next/image has nothing to optimise.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={alt} className="max-h-[80vh] max-w-full rounded-lg" />
+        <img src={shown} alt={alt} className="max-h-[80vh] max-w-full rounded-lg" />
       ) : (
-        <ImageLoadBar uri={uri} onLoaded={setSrc} />
+        <ImageLoadBar uri={uri} onLoaded={setSrc} onFailed={() => setFailed(true)} />
       )}
       {alt && <figcaption className="text-xs text-zinc-500">{alt}</figcaption>}
+      {copy && (
+        <CopyUnderImage copy={copy} imageShown={!!src} imageFailed={failed} full={full} onFull={setFull} />
+      )}
     </figure>
   );
 }
 
-function PreviewImage({ uri, alt }: { uri: string; alt: string }) {
+/** The copied file's bytes from the first address that serves them, as a blob URL. */
+async function loadCopy(targets: string[], sha256: string): Promise<string | null> {
+  for (const t of targets) {
+    const res = await loadVerifiedImage(t, sha256, { fallback: false }).catch(() => null);
+    if (res?.ok) return res.url;
+  }
+  return null;
+}
+
+/**
+ * Under an image that links to its permanent copy: where the copy has got
+ * to, and the copied file itself on request. The file is shown under the
+ * same policy as any image: only once content scanners have cleared it (they
+ * sign a storage request as its own record), and only as bytes that hash to
+ * what the dream names. The member who uploaded it sees it at once.
+ */
+function CopyUnderImage({
+  copy,
+  imageShown,
+  imageFailed,
+  full,
+  onFull,
+}: {
+  copy: CopyLink;
+  imageShown: boolean;
+  imageFailed: boolean;
+  full: string | null;
+  onFull: (url: string) => void;
+}) {
+  const state = useStorageCopy(copy.sha256);
+  const [auto] = useAutoLoadImages();
+  const mine = useMyUpload(copy.target) === copy.sha256;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const r = state.copy?.request;
+  const made = copyMade(r);
+  const allowed = !state.refused && (state.scannersCleared === true || mine);
+
+  const load = async () => {
+    setBusy(true);
+    setError(false);
+    const gateway = await arweaveGateway();
+    const targets = [copyFetchTarget(state.copy, gateway), copy.target].filter((t): t is string => !!t);
+    const got = await loadCopy([...new Set(targets)], copy.sha256);
+    setBusy(false);
+    if (got) onFull(got);
+    else setError(true);
+  };
+
+  // The dream's own image is gone: the copy takes its place by itself for a
+  // reader who lets images load.
+  const stepIn = imageFailed && !imageShown && !full && allowed && made && auto && !busy && !error;
+  useEffect(() => {
+    if (stepIn) void load();
+    // `load` reads the current state; stepIn says when to run it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepIn]);
+
+  let line: string;
+  if (state.refused) line = "Permanent copy not available on this site.";
+  else if (state.copy === undefined) line = "Permanent copy: checking…";
+  else if (!r) line = /^ar:\/\//i.test(copy.target) ? "Permanent copy on Arweave." : "Permanent copy: not requested yet.";
+  else if (made) line = "Permanent copy on Arweave.";
+  else line = `${state.stage?.line ?? "Permanent copy requested"}.`;
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500">
+      <span>
+        {line}
+        {r && (
+          <>
+            {" "}
+            <Link href={requestHref(r)} className="text-indigo-300 underline" onClick={(e) => e.stopPropagation()}>
+              Details
+            </Link>
+          </>
+        )}
+      </span>
+      {full ? (
+        <a href={full} target="_blank" rel="noopener noreferrer" className="text-indigo-300 underline" onClick={(e) => e.stopPropagation()}>
+          Open the copied file in a new tab
+        </a>
+      ) : (
+        allowed && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void load();
+            }}
+            disabled={busy}
+            className="text-indigo-300 underline disabled:opacity-60"
+          >
+            {busy ? "Loading…" : imageShown ? "Show the copied file" : "Show the image from its copy"}
+          </button>
+        )
+      )}
+      {error && <span className="text-amber-400">The copied file didn&apos;t load. Try again later.</span>}
+    </div>
+  );
+}
+
+function PreviewImage({ uri, alt, copy }: { uri: string; alt: string; copy?: CopyLink }) {
   const mine = useMyUpload(uri) !== "";
   const verdict = useVerdict({ uri });
   // Already judged (an image from an earlier version of the dream, or one
   // used elsewhere): shown, or refused, as any reader would see it.
-  if (mine || verdict.state !== "unchecked") return <BodyImage uri={uri} alt={alt} />;
+  if (mine || verdict.state !== "unchecked") return <BodyImage uri={uri} alt={alt} copy={copy} />;
   // A newly linked image has no verdict until the dream is onchain, so there
   // is nothing to show yet, and fetching it here would skip the check.
   return (
@@ -61,7 +176,7 @@ export function BodyImagePreviews({ text, format }: { text: string; format?: Bod
     <div className="mt-3">
       <p className="text-xs font-medium text-zinc-300">{images.length === 1 ? "Image in this dream" : "Images in this dream"}</p>
       {images.map((s, i) => (
-        <PreviewImage key={`${i}|${s.uri}`} uri={s.uri} alt={s.alt} />
+        <PreviewImage key={`${i}|${s.uri}`} uri={s.uri} alt={s.alt} copy={s.copy} />
       ))}
     </div>
   );
@@ -75,7 +190,7 @@ export default function BodyWithImages({ text, markdown }: { text: string; markd
         s.type === "text" ? (
           markdown ? <MarkdownText key={i} text={s.text} /> : <span key={i}>{s.text}</span>
         ) : (
-          <BodyImage key={`${i}|${s.uri}`} uri={s.uri} alt={s.alt} />
+          <BodyImage key={`${i}|${s.uri}`} uri={s.uri} alt={s.alt} copy={s.copy} />
         )
       )}
     </>

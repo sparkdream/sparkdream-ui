@@ -19,7 +19,7 @@ export const REQUEST_STATUS_LABELS: Record<string, string> = {
   [RequestStatus.UNSPECIFIED]: "Unknown",
   [RequestStatus.PENDING]: "Waiting for an operator",
   [RequestStatus.CLAIMED]: "Being copied",
-  [RequestStatus.COMPLETED]: "Copied, not settled yet",
+  [RequestStatus.COMPLETED]: "Copied",
   [RequestStatus.SETTLED]: "Copied",
   [RequestStatus.REJECTED]: "Refused",
   [RequestStatus.EXPIRED]: "Expired",

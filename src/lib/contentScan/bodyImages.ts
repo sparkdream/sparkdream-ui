@@ -7,9 +7,21 @@ import { dropTitleHeading, markdownPreviewText } from "@/lib/markdownPreview";
 // detect.go) and publish a verdict per URI. The renderer shows each one as an
 // unloaded image that the reader can load once its URI has a clean verdict.
 
+/**
+ * The permanent copy an image links to (x/storage). `target` is where the
+ * copied file is: its ar:// address once the copy was made before the dream
+ * was published, or the https address it is being copied from. `sha256` is
+ * the copied file's hash, which is what finds its request on chain and what
+ * its bytes are checked against.
+ */
+export interface CopyLink {
+  target: string;
+  sha256: string;
+}
+
 export type BodySegment =
   | { type: "text"; text: string }
-  | { type: "image"; uri: string; alt: string };
+  | { type: "image"; uri: string; alt: string; copy?: CopyLink };
 
 // The Markdown half of the scanner's urlRe:
 //   (?i)!\[[^\]]*\]\(\s*((?:https?|ipfs|ar)://[^\s"'()<>]+)
@@ -21,6 +33,14 @@ const IMAGE_SOURCE = "!\\[([^\\]]*)\\]\\([\\t\\n\\f\\r ]*((?:https?|ipfs|ar)://[
 
 // What may follow the URI before the link closes: an optional "title".
 const IMAGE_TAIL = /^[\t\n\f\r ]*(?:"[^"\n]*"[\t\n\f\r ]*)?\)/;
+
+// An image that links to its permanent copy is a Markdown linked image whose
+// link title carries the copied file's hash:
+//   [![description](https://host/img/small.webp)](ar://<id> "sha256:<hex>")
+// The image inside is found by the scanners' pattern like any other. This is
+// what follows it: the link's target and the hash. A linked image without
+// that title is not one of these and is left as it was written.
+const COPY_LINK_TAIL = /^\]\([\t\n\f\r ]*((?:https:\/\/|ar:\/\/)[^\t\n\f\r "'()<>]+)[\t\n\f\r ]+"sha256:([0-9a-f]{64})"[\t\n\f\r ]*\)/;
 
 /**
  * Split a body into text and image segments. Only a complete image link
@@ -41,9 +61,20 @@ export function splitBodyImages(text: string): BodySegment[] {
   for (let m = re.exec(text); m; m = re.exec(text)) {
     const tail = IMAGE_TAIL.exec(text.slice(re.lastIndex));
     if (!tail) continue;
-    pushText(text.slice(last, m.index), true);
-    out.push({ type: "image", uri: m[2], alt: m[1].trim() });
-    last = re.lastIndex + tail[0].length;
+    let start = m.index;
+    let end = re.lastIndex + tail[0].length;
+    let copy: CopyLink | undefined;
+    if (start > last && text[start - 1] === "[") {
+      const link = COPY_LINK_TAIL.exec(text.slice(end));
+      if (link) {
+        copy = { target: link[1], sha256: link[2] };
+        start -= 1;
+        end += link[0].length;
+      }
+    }
+    pushText(text.slice(last, start), true);
+    out.push(copy ? { type: "image", uri: m[2], alt: m[1].trim(), copy } : { type: "image", uri: m[2], alt: m[1].trim() });
+    last = end;
     re.lastIndex = last;
     afterImage = true;
   }
@@ -98,4 +129,37 @@ export function buildImageMarkdown(url: string, description: string): string | n
   }
   const alt = description.replace(/[\[\]\s]+/g, " ").trim();
   return `![${alt}](${uri})`;
+}
+
+/**
+ * The image link for an image that has, or is getting, a permanent copy:
+ * the image, linked to the copied file, with that file's hash as the link's
+ * title. Returns null if either address can't be used.
+ */
+export function buildCopyImageMarkdown(url: string, description: string, copy: CopyLink): string | null {
+  const image = buildImageMarkdown(url, description);
+  if (!image || !/^[0-9a-f]{64}$/.test(copy.sha256)) return null;
+  const target = copy.target.trim().replace(/\(/g, "%28").replace(/\)/g, "%29");
+  if (!/^(?:https:\/\/|ar:\/\/)[^\t\n\f\r "'()<>]+$/.test(target)) return null;
+  return `[${image}](${target} "sha256:${copy.sha256}")`;
+}
+
+/**
+ * `body` with the copy link of the file hashing to `sha256` pointed at
+ * `target` instead: a dream written while a copy was being made names the
+ * copy's own address once it exists. Other links are left alone.
+ */
+export function retargetCopyLink(body: string, sha256: string, target: string): string {
+  if (!/^[0-9a-f]{64}$/.test(sha256) || !/^(?:https:\/\/|ar:\/\/)[^\t\n\f\r "'()<>]+$/.test(target)) return body;
+  const re = new RegExp(`(\\]\\([\\t\\n\\f\\r ]*)(?:https:\\/\\/|ar:\\/\\/)[^\\t\\n\\f\\r "'()<>]+([\\t\\n\\f\\r ]+"sha256:${sha256}"[\\t\\n\\f\\r ]*\\))`, "g");
+  return body.replace(re, (_all, open: string, close: string) => `${open}${target}${close}`);
+}
+
+/** The permanent copies a body's images link to, in order, one per file. */
+export function bodyCopyLinks(text: string): (CopyLink & { uri: string })[] {
+  const out: (CopyLink & { uri: string })[] = [];
+  for (const s of splitBodyImages(text)) {
+    if (s.type === "image" && s.copy && !out.some((c) => c.sha256 === s.copy!.sha256)) out.push({ ...s.copy, uri: s.uri });
+  }
+  return out;
 }

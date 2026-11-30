@@ -16,10 +16,7 @@ export function useIsRepMember(address: string | null | undefined): boolean | nu
     return cached === undefined ? null : cached !== null;
   });
   useEffect(() => {
-    if (!address) {
-      setIsMember(null);
-      return;
-    }
+    if (!address) return;
     let cancelled = false;
     loadRepMember(address).then((m) => {
       if (!cancelled) setIsMember(m !== null);
