@@ -26,11 +26,26 @@ import { ContentType, CONTENT_TYPE_INFO } from "@/types/blog";
 // HTML (RichBody).
 const FORUM_CONTENT_TYPES = [ContentType.TEXT, ContentType.MARKDOWN, ContentType.HTML];
 
+// The tags a reply inherits from its thread. The chain rejects a post naming a
+// tag that is no longer in the registry, so once the registry has loaded, drop
+// any it doesn't list. A full page (200) may be truncated, so trust it only
+// when it came back short.
+function replyTags(inherited: string[] | undefined, registry: string[]): string[] {
+  const tags = inherited ?? [];
+  if (registry.length === 0 || registry.length >= 200) return tags;
+  const known = new Set(registry);
+  return tags.filter((t) => known.has(t));
+}
+
 interface CreatePostFormProps {
   mode: "thread" | "reply";
   categoryId: string;
   parentId?: string;
   rootId?: string;
+  // Reply mode: the thread's tags, copied onto the reply. Replies have no tag
+  // picker, and the chain only lets members back (conviction-stake) a tagged
+  // post, so an untagged reply could never be backed.
+  inheritedTags?: string[];
   onCreated: () => void;
   onCancel: () => void;
 }
@@ -39,6 +54,7 @@ export default function CreatePostForm({
   mode,
   categoryId,
   parentId,
+  inheritedTags,
   onCreated,
   onCancel,
 }: CreatePostFormProps) {
@@ -59,6 +75,11 @@ export default function CreatePostForm({
   const { tags: availableTags, loading: loadingTags, refresh: refreshTags } = useTagRegistry();
   const canCreateTags = useCanCreateTags(address);
 
+  // A thread needs a tag so members can back it with a conviction stake. Only
+  // waive that when there is no tag the author could pick or create.
+  const tagRequired = mode === "thread" && (canCreateTags || availableTags.length > 0);
+  const missingTag = tagRequired && tags.length === 0;
+
   // Media rules (docs/content-scanning.md §9): a data URI in the text makes
   // this a media write, gated on trust level or an author bond at creation.
   const mediaFlags = labelBody(contentType, content.trim());
@@ -72,7 +93,7 @@ export default function CreatePostForm({
   });
 
   const handleSubmit = async () => {
-    if (!address || !content.trim()) return;
+    if (!address || !content.trim() || missingTag) return;
     if (mediaGate.blockReason) {
       setError(mediaGate.blockReason);
       return;
@@ -83,7 +104,7 @@ export default function CreatePostForm({
         categoryId: BigInt(categoryId),
         content: content.trim(),
         parentId: mode === "reply" ? BigInt(parentId || "0") : BigInt(0),
-        tags,
+        tags: mode === "reply" ? replyTags(inheritedTags, availableTags) : tags,
         contentType,
       };
       // Bonds lock the member's DREAM, so gate on confirmed membership like
@@ -163,6 +184,11 @@ export default function CreatePostForm({
               loading={loadingTags}
               allowCreate={canCreateTags}
             />
+            {tagRequired && (
+              <p className="mt-1 text-xs text-zinc-600">
+                Pick at least one. Tags let members back your spark with {dream}.
+              </p>
+            )}
             {canCreateTags && (
               <p className="mt-1 text-xs text-zinc-600">
                 New tags burn a small {dream} fee per tag and are added to the shared registry.
@@ -203,7 +229,7 @@ export default function CreatePostForm({
         <div className="flex gap-2">
           <button
             onClick={handleSubmit}
-            disabled={!content.trim() || submitting || !!mediaGate.blockReason}
+            disabled={!content.trim() || missingTag || submitting || !!mediaGate.blockReason}
             className="sd-btn-ember px-4 py-2"
           >
             {anonPhase

@@ -32,6 +32,9 @@ function formatDream(udream: string): string {
 interface Props {
   postId: string;
   author: string;
+  // The post's tags. The chain credits conviction rep per tag and refuses a
+  // stake on an untagged post, so with no tags there is nothing to offer.
+  tags: string[];
   // The connected viewer's open (unreleased) stakes on this post, fetched once
   // by the parent thread via listPostConvictionStakesByStaker. After a stake or
   // release, onChanged triggers the parent to refetch and flow new stakes down.
@@ -39,7 +42,7 @@ interface Props {
   onChanged?: () => void;
 }
 
-export default function PostConvictionControl({ postId, author, stakes, onChanged }: Props) {
+export default function PostConvictionControl({ postId, author, tags, stakes, onChanged }: Props) {
   const dream = useDreamDenom();
   const { address, signAndBroadcast } = useWallet();
   const { isMine } = useMyAliases();
@@ -64,6 +67,9 @@ export default function PostConvictionControl({ postId, author, stakes, onChange
   // or to disconnected viewers with nothing staked. The ban covers every
   // address the author has held, not just this one.
   if (!address || isMine(author)) return null;
+  // Untagged: OpenPostConvictionStake rejects it ("conviction stake would
+  // credit no rep"). Keep showing any existing stakes so they can be released.
+  if (tags.length === 0 && stakes.length === 0) return null;
   const eligible = rank !== null && rank >= ESTABLISHED_RANK;
   if (!eligible && stakes.length === 0) {
     return (
@@ -154,7 +160,7 @@ export default function PostConvictionControl({ postId, author, stakes, onChange
         );
       })}
 
-      {!showForm ? (
+      {tags.length === 0 ? null : !showForm ? (
         <button
           onClick={openForm}
           disabled={!eligible}

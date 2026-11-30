@@ -8,6 +8,7 @@ import {
   listRepProjects,
   listRepMembers,
   listPosts,
+  listPublicCollections,
   collectTags,
   getRepMember,
   getRepParams,
@@ -86,26 +87,32 @@ function spendableAfterDecay(
   return amount;
 }
 
+// What the New stake form offers. Author bonds are left out: the chain only
+// attaches them at posting time and refuses them through MsgStake
+// (ErrAuthorBondViaMsg). Spark (FORUM_CONTENT) is left out too: it only adds
+// weight to a linked initiative and gives the author no rep, so it read as the
+// way to back a Swarm post when that is the post's own Back author control.
+const FORM_TARGET_TYPES = [
+  StakeTargetType.INITIATIVE,
+  StakeTargetType.PROJECT,
+  StakeTargetType.MEMBER,
+  StakeTargetType.TAG,
+  StakeTargetType.BLOG_CONTENT,
+  StakeTargetType.COLLECTION_CONTENT,
+];
+
 // Target types that populate target_id (numeric) via dropdown
 const ID_DROPDOWN_TYPES = new Set<string>([
   StakeTargetType.INITIATIVE,
   StakeTargetType.PROJECT,
   StakeTargetType.BLOG_CONTENT,
-  StakeTargetType.BLOG_AUTHOR_BOND,
+  StakeTargetType.COLLECTION_CONTENT,
 ]);
 
 // Target types that populate target_identifier (string) via dropdown
 const IDENTIFIER_DROPDOWN_TYPES = new Set<string>([
   StakeTargetType.MEMBER,
   StakeTargetType.TAG,
-]);
-
-// Target types that need freeform text for ID (no API available)
-const ID_FREEFORM_TYPES = new Set<string>([
-  StakeTargetType.FORUM_CONTENT,
-  StakeTargetType.COLLECTION_CONTENT,
-  StakeTargetType.FORUM_AUTHOR_BOND,
-  StakeTargetType.COLLECTION_AUTHOR_BOND,
 ]);
 
 export default function StakingPanel() {
@@ -231,22 +238,25 @@ export default function StakingPanel() {
           const res = await listRepInitiatives({ limit: "100" });
           options = (res.initiative || []).map((i) => ({
             value: i.id,
-            label: `#${i.id} — ${i.title}`,
+            label: `#${i.id} · ${i.title}`,
           }));
         } else if (targetType === StakeTargetType.PROJECT) {
           const res = await listRepProjects({ limit: "100" });
           options = (res.project || []).map((p) => ({
             value: p.id,
-            label: `#${p.id} — ${p.name}`,
+            label: `#${p.id} · ${p.name}`,
           }));
-        } else if (
-          targetType === StakeTargetType.BLOG_CONTENT ||
-          targetType === StakeTargetType.BLOG_AUTHOR_BOND
-        ) {
+        } else if (targetType === StakeTargetType.COLLECTION_CONTENT) {
+          const res = await listPublicCollections({ limit: "100" });
+          options = (res.collections || []).map((c) => ({
+            value: c.id,
+            label: `#${c.id} · ${c.name}`,
+          }));
+        } else if (targetType === StakeTargetType.BLOG_CONTENT) {
           const res = await listPosts({ limit: "100" });
           options = (res.post || []).map((p) => ({
             value: p.id,
-            label: `#${p.id} — ${p.title}`,
+            label: `#${p.id} · ${p.title}`,
           }));
         } else if (targetType === StakeTargetType.MEMBER) {
           const res = await listRepMembers({ limit: "100" });
@@ -405,7 +415,6 @@ export default function StakingPanel() {
 
   const showIdDropdown = ID_DROPDOWN_TYPES.has(formTargetType);
   const showIdentifierDropdown = IDENTIFIER_DROPDOWN_TYPES.has(formTargetType);
-  const showIdFreeform = ID_FREEFORM_TYPES.has(formTargetType);
 
   if (loading) {
     return (
@@ -456,8 +465,8 @@ export default function StakingPanel() {
               onChange={(e) => setFormTargetType(e.target.value)}
               className="sd-select w-full"
             >
-              {Object.entries(STAKE_TARGET_LABELS).map(([val, label]) => (
-                <option key={val} value={val}>{label}</option>
+              {FORM_TARGET_TYPES.map((val) => (
+                <option key={val} value={val}>{STAKE_TARGET_LABELS[val]}</option>
               ))}
             </select>
 
@@ -503,21 +512,6 @@ export default function StakingPanel() {
                   emptyMessage="No matches"
                 />
               )
-            )}
-
-            {/* Freeform ID for forum/collection (no API) */}
-            {showIdFreeform && (
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="Target ID"
-                value={formTargetId}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "" || /^\d+$/.test(v)) setFormTargetId(v);
-                }}
-                className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
-              />
             )}
 
             <input
@@ -597,6 +591,9 @@ export default function StakingPanel() {
           <p className="text-zinc-400">No active stakes</p>
           <p className="mt-1 text-xs text-zinc-500">
             Stake {dream} on initiatives, projects, members, or tags to earn rewards
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            To back the author of a Swarm spark, use Back author on the spark itself.
           </p>
         </div>
       ) : (

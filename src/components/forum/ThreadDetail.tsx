@@ -13,6 +13,7 @@ import {
   listCategories,
   listPostConvictionStakesByStaker,
   authorBondsByType,
+  getForumParams,
 } from "@/lib/api";
 import ScannedText from "@/components/content/ScannedText";
 import { useWallet } from "@/contexts/WalletContext";
@@ -26,11 +27,12 @@ import { timeAgo, formatSpark } from "@/lib/utils";
 import NameOrAddress from "@/components/NameOrAddress";
 import CreatePostForm from "@/components/forum/CreatePostForm";
 import PostConvictionControl from "@/components/forum/PostConvictionControl";
+import EditForumPostForm, { editSecondsLeft, formatLeft } from "@/components/forum/EditForumPostForm";
 import FederateContentForm from "@/components/federation/FederateContentForm";
 import BountyPanel, { MAX_BOUNTY_WINNERS, provisionalShares } from "@/components/forum/BountyPanel";
 import AuthorBondPanel from "@/components/AuthorBondPanel";
 import type { Category } from "@/types/commons";
-import type { ForumPost, ThreadMetadata, Bounty, PostConvictionStake } from "@/types/forum";
+import type { ForumPost, ForumParams, ThreadMetadata, Bounty, PostConvictionStake } from "@/types/forum";
 import { PostStatus, BountyStatus } from "@/types/forum";
 import { bodyFormat } from "@/lib/contentScan/bodyFormat";
 import ErrorState from "@/components/ErrorState";
@@ -149,6 +151,23 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   // post id). A reason is recorded with the rejection.
   const [rejectFormOpen, setRejectFormOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  // The author's own post whose edit form is open, the forum params that set
+  // the edit window and fee, and a minute clock so Edit disappears when the
+  // window closes.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [forumParams, setForumParams] = useState<ForumParams | null>(null);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    let active = true;
+    getForumParams()
+      .then((r) => { if (active) setForumParams(r.params); })
+      .catch(() => { /* no params, no Edit */ });
+    const t = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 60_000);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, []);
 
   const fetchData = useCallback(async () => {
     try {
@@ -688,6 +707,8 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   const renderPost = (post: ForumPost, isRoot: boolean) => {
     const votes = parseInt(post.upvote_count || "0", 10) - parseInt(post.downvote_count || "0", 10);
     const isAuthor = isMine(post.author);
+    const editLeft = editSecondsLeft(post, forumParams, nowSec);
+    const isEditing = editingId === post.post_id;
     const depth = parseInt(post.depth || "0", 10);
     const indent = isRoot ? 0 : Math.min(depth - 1, 3);
     const isAcceptedReply = metadata?.accepted_reply_id === post.post_id;
@@ -848,6 +869,14 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
           <div className="mt-2 text-sm italic text-zinc-500">
             This spark was hidden by moderation.
           </div>
+        ) : isEditing && forumParams ? (
+          <EditForumPostForm
+            post={post}
+            params={forumParams}
+            nowSec={nowSec}
+            onSaved={() => { setEditingId(null); fetchData(); }}
+            onCancel={() => setEditingId(null)}
+          />
         ) : (
           <ScannedText
             input={{
@@ -866,7 +895,7 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
         )}
 
         {/* Tags */}
-        {!concealContent && post.tags?.length > 0 && (
+        {!concealContent && !isEditing && post.tags?.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {post.tags.map((tag) => (
               <span key={tag} className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs text-zinc-400">{tag}</span>
@@ -908,12 +937,24 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
               Reply
             </button>
           )}
+          {/* The author edits text, content type and tags inside the chain's
+              edit_max_window (MsgEditPost). */}
+          {isAuthor && isActive && editLeft !== null && editLeft > 0 && (
+            <button
+              onClick={() => setEditingId(isEditing ? null : post.post_id)}
+              title={`You can edit the text, content type or tags of your spark for ${formatLeft(editLeft)} more`}
+              className={`text-xs transition-colors hover:text-indigo-400 ${editLeft < 3600 ? "text-amber-400" : "text-zinc-400"}`}
+            >
+              {isEditing ? "Cancel edit" : `Edit · ${formatLeft(editLeft)} left`}
+            </button>
+          )}
           {/* Back the author with a DREAM conviction stake (ESTABLISHED+, not
               the author). The component self-hides when ineligible. */}
           {isActive && (
             <PostConvictionControl
               postId={post.post_id}
               author={post.author}
+              tags={post.tags ?? []}
               stakes={stakesByPost.get(post.post_id) ?? []}
               onChanged={fetchData}
             />
@@ -1643,6 +1684,7 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
                 parentId={replyToId}
                 categoryId={rootPost.category_id}
                 rootId={threadId}
+                inheritedTags={rootPost.tags ?? []}
                 onCreated={handleReplyCreated}
                 onCancel={() => setShowReplyForm(false)}
               />

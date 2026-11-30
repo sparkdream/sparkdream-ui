@@ -317,7 +317,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { key: "maxReplyDepth", apiKey: "max_reply_depth", label: "Max Reply Depth", kind: "number" },
       { key: "maxFollowsPerDay", apiKey: "max_follows_per_day", label: "Max Follows Per Day", kind: "bigint" },
       { key: "editGracePeriod", apiKey: "edit_grace_period", label: "Edit Grace Period (blocks)", kind: "bigint" },
-      { key: "editMaxWindow", apiKey: "edit_max_window", label: "Edit Max Window (blocks)", kind: "bigint" },
+      { key: "editMaxWindow", apiKey: "edit_max_window", label: "Edit Max Window (seconds)", kind: "bigint" },
       { key: "ephemeralTtl", apiKey: "ephemeral_ttl", label: "Ephemeral TTL (blocks)", kind: "bigint" },
       { key: "archiveThreshold", apiKey: "archive_threshold", label: "Archive Threshold (blocks)", kind: "bigint" },
       { key: "archiveCooldown", apiKey: "archive_cooldown", label: "Archive Cooldown (blocks)", kind: "bigint" },
