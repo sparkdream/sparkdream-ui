@@ -130,6 +130,11 @@ export interface SessionKeyPayload {
   exec_count?: string;
   last_used_at?: string;
   allow_self_revoke?: boolean;
+  /** Optional value budgets (chain v1.1.2), micro-units; "0" = no cap. */
+  max_spark_per_exec?: string;
+  max_spark_total?: string;
+  max_dream_per_exec?: string;
+  max_dream_total?: string;
 }
 
 // start_time / last_claim_advance are unix seconds. The next claim opens at

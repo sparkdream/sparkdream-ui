@@ -24,6 +24,8 @@ import {
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import AnonymousToggle from "@/components/AnonymousToggle";
+import { SHIELD_PHASE_LABELS, useAnonymousSubmit } from "@/hooks/useShieldIdentity";
 
 interface Props {
   initiative: Initiative;
@@ -85,6 +87,11 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
   const [criteriaId, setCriteriaId] = useState("");
   const [evidence, setEvidence] = useState("");
   const [stake, setStake] = useState("");
+  // Anonymous whistleblower challenge through x/shield (chain v1.1.2):
+  // ESTABLISHED+ proven in zero knowledge, no stake, no challenger reward,
+  // and one per review round.
+  const [anonymous, setAnonymous] = useState(false);
+  const { submit: submitAnonymously, phase: anonPhase, shield } = useAnonymousSubmit();
 
   const [respondTo, setRespondTo] = useState<string | null>(null);
   const [response, setResponse] = useState("");
@@ -159,6 +166,37 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
 
   const handleChallenge = async () => {
     if (!address) return;
+    if (anonActive) {
+      if (!reason.trim()) {
+        setError("Say what is wrong with the work");
+        return;
+      }
+      try {
+        setBusy("challenge");
+        setError(null);
+        await submitAnonymously(RepMsgTypeUrls.CreateChallenge, (shieldAddress) => ({
+          challenger: shieldAddress,
+          initiativeId: BigInt(id),
+          reason: reason.trim(),
+          evidence: evidenceLines(evidence),
+          stakedDream: "0",
+          criteriaId,
+        }));
+        setFormOpen(false);
+        setReason("");
+        setCriteriaId("");
+        setEvidence("");
+        setStake("");
+        setAnonymous(false);
+        await refresh();
+      } catch (err) {
+        console.error("Anonymous challenge failed:", err);
+        setError(err instanceof Error ? err.message : "Failed to file the challenge");
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
     const micro = parseDreamToUdream(stake);
     if (!micro || micro === "0") {
       setError(`Enter the ${dream} you are staking on this claim`);
@@ -248,6 +286,11 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
   // here: they may challenge work they did not assign to themselves.
   const canChallenge = openToChallenge && !!address && isMember === true && !isAssignee;
   const activeChallenge = challenges.find((c) => c.status === ChallengeStatus.ACTIVE);
+  // One anonymous challenge per review round, even a rejected one.
+  const anonUsedThisRound = challenges.some(
+    (c) => c.anonymous && (c.review_round ?? 0) === (initiative.review_round ?? 0),
+  );
+  const anonActive = anonymous && !anonUsedThisRound;
 
   // Nothing to show on a chain without the challenge queries, and nothing to
   // show a reader who cannot file one against work nobody has disputed.
@@ -311,11 +354,15 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
                     {CHALLENGE_STATUS_LABELS[c.status] ?? c.status}
                   </span>
                   <span className="text-zinc-400">
-                    <ChallengerName address={c.challenger} />
+                    {c.anonymous ? "Anonymous member" : <ChallengerName address={c.challenger} />}
                   </span>
-                  <span style={{ color: "var(--amber)" }}>
-                    {formatSpark(c.staked_dream)} {dream} staked
-                  </span>
+                  {c.anonymous ? (
+                    <span className="text-zinc-500">No stake</span>
+                  ) : (
+                    <span style={{ color: "var(--amber)" }}>
+                      {formatSpark(c.staked_dream)} {dream} staked
+                    </span>
+                  )}
                 </div>
                 {c.reason && <p className="mt-1 text-zinc-300">{c.reason}</p>}
                 {c.criteria_id && (
@@ -349,13 +396,16 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
                   ))}
                 {c.status === ChallengeStatus.UPHELD && (
                   <p className="mt-1 text-zinc-500">
-                    The work was rejected, its budget returned, and the challenger paid from
-                    the initiative&apos;s budget.
+                    {c.anonymous
+                      ? "The work was rejected and its budget returned. An anonymous challenger is not paid."
+                      : "The work was rejected, its budget returned, and the challenger paid from the initiative's budget."}
                   </p>
                 )}
                 {c.status === ChallengeStatus.REJECTED && (
                   <p className="mt-1 text-zinc-500">
-                    The claim did not hold and the challenger&apos;s stake was burned.
+                    {c.anonymous
+                      ? "The claim did not hold. The challenge window reopens."
+                      : "The claim did not hold and the challenger's stake was burned."}
                   </p>
                 )}
 
@@ -464,6 +514,20 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
             className="mt-2 w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
           />
 
+          {!anonUsedThisRound && (
+            <div className="mt-2">
+              <AnonymousToggle
+                typeUrl={RepMsgTypeUrls.CreateChallenge}
+                checked={anonymous}
+                onChange={setAnonymous}
+                shield={shield}
+                label="File anonymously"
+                note="No stake and no reward. Upheld only by a jury verdict, never by default. One anonymous challenge per review round."
+              />
+            </div>
+          )}
+
+          {!anonActive && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
               type="text"
@@ -477,13 +541,17 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
               <span className="text-xs text-zinc-500">minimum {minStakeLabel}</span>
             )}
           </div>
+          )}
 
+          {!anonActive && (
           <p className="mt-2 text-xs leading-relaxed text-zinc-500">
             Your stake is locked while the dispute runs. If a jury upholds you it comes back
             {rewardLabel ? ` with about ${rewardLabel} ${dream}` : " with a reward"} and the work
             is rejected. If the jury sides with the assignee, the stake is burned. Filing also
             pauses completion: the initiative moves to challenged until this resolves.
           </p>
+          )}
+          {anonPhase && <p className="mt-2 text-xs text-zinc-400">{SHIELD_PHASE_LABELS[anonPhase]}</p>}
 
           {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
 
@@ -492,7 +560,7 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
             <button
               type="button"
               onClick={handleChallenge}
-              disabled={busy === "challenge" || !reason.trim() || !stake.trim()}
+              disabled={busy === "challenge" || !reason.trim() || (!anonActive && !stake.trim())}
               className="rounded-lg border border-red-700 px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-900/20 disabled:opacity-50"
             >
               {busy === "challenge" ? "Filing..." : "File challenge"}

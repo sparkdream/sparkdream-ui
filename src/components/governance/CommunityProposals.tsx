@@ -13,6 +13,7 @@ import {
 } from "@/lib/utils";
 import NameOrAddress from "@/components/NameOrAddress";
 import ProposalForceMoves from "./ProposalForceMoves";
+import ProposalProjectApproval from "./ProposalProjectApproval";
 import { useDisplayName } from "@/hooks/useDisplayName";
 import { canSpendTreasury } from "@/lib/commons";
 import NewCommunityProposal, { type ProposalType } from "./NewCommunityProposal";
@@ -503,6 +504,7 @@ function CommonsProposalCard({
       )}
 
       <ProposalForceMoves messages={proposal.messages} />
+      <ProposalProjectApproval messages={proposal.messages} />
 
       {/* Info row */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">

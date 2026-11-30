@@ -171,6 +171,12 @@ export const RepMsgTypeUrls = {
   // the initiative is OPEN and after params.initiative_bounty_reclaim_delay.
   FundInitiativeBounty: "/sparkdream.rep.v1.MsgFundInitiativeBounty",
   ReclaimInitiativeBounty: "/sparkdream.rep.v1.MsgReclaimInitiativeBounty",
+  // Initiative sponsorship (chain v1.1.2): SPARK escrowed against an OPEN or
+  // ASSIGNED initiative by an unaffiliated member or a group policy, paid to
+  // the assignee in full on completion and refunded on close/reject. Reclaim
+  // only while OPEN and after initiative_bounty_reclaim_delay.
+  SponsorInitiative: "/sparkdream.rep.v1.MsgSponsorInitiative",
+  ReclaimSponsorship: "/sparkdream.rep.v1.MsgReclaimSponsorship",
   // A juror seated on a pending initiative review calls a paid expert witness.
   InviteExpertWitness: "/sparkdream.rep.v1.MsgInviteExpertWitness",
   // A second answered juror endorses the call; until then the expert can't
@@ -218,6 +224,14 @@ export const RepIdentityMsgTypeUrls = {
   ClearZkPublicKey: "/sparkdream.rep.v1.MsgClearZkPublicKey",
 } as const;
 
+// x/rep messages that move value and are refused through a session key (x/rep
+// NonDelegableRepMsgTypeURLs). MsgReserveInitiativeSpark attaches project SPARK
+// to an initiative: the project creator or an Operations Committee member signs
+// it with their main key.
+export const RepNonDelegableMsgTypeUrls = {
+  ReserveInitiativeSpark: "/sparkdream.rep.v1.MsgReserveInitiativeSpark",
+} as const;
+
 // x/vault shared-account messages. Like the identity messages, never sent
 // through a session key. MsgUpdateVault is only valid as a proposal's inner
 // message (its signer is the vault address).
@@ -247,12 +261,13 @@ export const StorageMsgTypeUrls = {
 
 /**
  * Messages the chain never accepts inside MsgExecSession (x/session
- * ForbiddenAllowlistMsgs: the rep identity list, every vault message and the
- * storage member messages). WalletContext refuses them while session mode is
+ * ForbiddenAllowlistMsgs: the rep identity list, the non-delegable rep
+ * messages, every vault message and the storage member messages). WalletContext refuses them while session mode is
  * active.
  */
 export const SESSION_FORBIDDEN_TYPES: ReadonlySet<string> = new Set<string>([
   ...Object.values(RepIdentityMsgTypeUrls),
+  ...Object.values(RepNonDelegableMsgTypeUrls),
   ...Object.values(VaultMsgTypeUrls),
   ...Object.values(StorageMsgTypeUrls),
 ]);

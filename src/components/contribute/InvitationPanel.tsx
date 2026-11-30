@@ -6,12 +6,18 @@ import { getRepParams, getRequiredInvitationStake, invitationsByInviter, listRep
 import { buildCreateTagMsgs, useCanCreateTags, useTagRegistry } from "@/lib/tags";
 import TagPicker from "@/components/contribute/TagPicker";
 import { RepMsgTypeUrls } from "@/lib/tx";
-import { formatTime } from "@/lib/utils";
+import { formatDecPercent, formatTime } from "@/lib/utils";
 import { formatDream } from "@/lib/reveal-fmt";
 import CopyableAddress from "@/components/CopyableAddress";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
 import type { Invitation, RequiredInvitationStakeResponse } from "@/types/rep";
-import { INVITATION_STATUS_LABELS, InvitationStatus, TRUST_LEVEL_LABELS } from "@/types/rep";
+import {
+  INVITATION_STAKE_SETTLEMENT_LABELS,
+  INVITATION_STATUS_LABELS,
+  InvitationStakeSettlement,
+  InvitationStatus,
+  TRUST_LEVEL_LABELS,
+} from "@/types/rep";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
@@ -408,7 +414,11 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
                 />
               </div>
               <p className="text-xs text-zinc-600">
-                Your stake is collateral, not a transfer to the invitee. It is locked from your balance during the accountability period and returned (minus a small burn) when the invitee succeeds, or slashed if they fail.
+                Your stake is collateral, not a transfer to the invitee. It stays locked after they accept. You get it all back when they reach Provisional trust, and lose it all if they are zeroed during the accountability period. If the period ends with neither,{" "}
+                {typeof repParams?.invitation_stake_burn_rate === "string"
+                  ? `${formatDecPercent(repParams.invitation_stake_burn_rate)} is burned`
+                  : "a share is burned"}{" "}
+                and the rest is returned.
               </p>
               {requiredStake && (() => {
                 const mult = parseFloat(requiredStake.cost_multiplier);
@@ -473,9 +483,35 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
                         {INVITATION_STATUS_LABELS[inv.status] || inv.status}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-3 text-xs text-zinc-500">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-zinc-500">
                       {inv.created_at && <span>{formatTime(inv.created_at)}</span>}
                       {inv.vouched_tags?.length > 0 && <span>Tags: {inv.vouched_tags.join(", ")}</span>}
+                      {/* Held invitation stake (chain v1.1.2): locked from
+                          acceptance until the invitee proves out, is zeroed,
+                          or the accountability window closes. */}
+                      {accepted && inv.stake_held && (
+                        <span className="text-zinc-400">
+                          {formatDream(inv.staked_dream)} {dream} stake held until they reach Provisional trust
+                          {inv.accountability_end_epoch && inv.accountability_end_epoch !== "0"
+                            ? ` or epoch ${inv.accountability_end_epoch} ends`
+                            : ""}
+                        </span>
+                      )}
+                      {inv.stake_settlement &&
+                        inv.stake_settlement !== InvitationStakeSettlement.UNSPECIFIED &&
+                        INVITATION_STAKE_SETTLEMENT_LABELS[inv.stake_settlement] && (
+                          <span
+                            className={
+                              inv.stake_settlement === InvitationStakeSettlement.PROVEN
+                                ? "text-emerald-400"
+                                : inv.stake_settlement === InvitationStakeSettlement.LAPSED
+                                  ? "text-zinc-400"
+                                  : "text-red-400"
+                            }
+                          >
+                            {INVITATION_STAKE_SETTLEMENT_LABELS[inv.stake_settlement]}
+                          </span>
+                        )}
                     </div>
                   </div>
                   {accepted && giftOpenFor !== inv.id && (

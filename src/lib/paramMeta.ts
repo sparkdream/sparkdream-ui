@@ -338,6 +338,8 @@ export const MODULES: Record<string, ModuleDef> = {
       { key: "sentinelDemotionThreshold", apiKey: "sentinel_demotion_threshold", label: "Sentinel Demotion Threshold", kind: "dream", hint: "Bond floor below which a sentinel drops from RECOVERY to DEMOTED. Conventionally half the bond floor" },
       { key: "sentinelUnhideWindow", apiKey: "sentinel_unhide_window", label: "Sentinel Unhide Window (blocks)", kind: "bigint" },
       { key: "sentinelUnbondCooldown", apiKey: "sentinel_unbond_cooldown", label: "Sentinel Unbond Cooldown (seconds)", kind: "bigint", hint: "0 = immediate withdrawal; otherwise bond stays locked + slashable for this many seconds after MsgUnbondRole" },
+      { key: "maxSentinelBond", apiKey: "max_sentinel_bond", label: "Max Sentinel Bond", kind: "dream", hint: "Most DREAM one sentinel may keep bonded; 0 = no cap, otherwise at least the floor" },
+      { key: "sentinelInactivityUnbondEpochs", apiKey: "sentinel_inactivity_unbond_epochs", label: "Sentinel Inactivity Unbond (epochs)", kind: "bigint", hint: "Epochs without a moderation action, while others act, before the uncommitted bond is queued for unbonding; 0 = never" },
       { key: "convictionRenewalThreshold", apiKey: "conviction_renewal_threshold", label: "Conviction Renewal Threshold", kind: "dec" },
       { key: "convictionRenewalPeriod", apiKey: "conviction_renewal_period", label: "Conviction Renewal Period (blocks)", kind: "bigint" },
       { key: "makePermanentMinTrustLevel", apiKey: "make_permanent_min_trust_level", label: "Make Permanent Min Trust Level", kind: "number" },
@@ -366,6 +368,9 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Accepted-Reply Curation", key: "curationDreamReward", apiKey: "curation_dream_reward", label: "Curation Reward", kind: "dream", hint: "DREAM minted to a sentinel when their accepted-reply proposal is confirmed. <= 0 disables the reward" },
       { group: "Accepted-Reply Curation", key: "acceptProposalTimeout", apiKey: "accept_proposal_timeout", label: "Accept Proposal Timeout (seconds)", kind: "bigint", hint: "Seconds before a pending sentinel proposal auto-confirms if the author doesn't act. Must be positive (default 48h)" },
       { group: "Accepted-Reply Curation", key: "maxAcceptProposalsPerSentinelPerThread", apiKey: "max_accept_proposals_per_sentinel_per_thread", label: "Max Proposals / Sentinel / Thread", kind: "number", hint: "Caps accepted-reply proposals one sentinel may make on a thread (confirmed + rejected). 0 = no cap (default 2)" },
+      { group: "Accepted-Reply Curation", key: "curationReciprocalCooldownEpochs", apiKey: "curation_reciprocal_cooldown_epochs", label: "Curation Reciprocal Cooldown (epochs)", kind: "bigint", hint: "Epochs between rewarded curations by one sentinel on the same author's threads; 0 disables" },
+      { group: "Accepted-Reply Curation", key: "maxRewardedCurationsPerEpoch", apiKey: "max_rewarded_curations_per_epoch", label: "Max Rewarded Curations / Epoch", kind: "number", hint: "Confirmed curations that earn DREAM per sentinel per epoch (default 5)" },
+      { group: "Accepted-Reply Curation", key: "maxRewardedCurationsPerSeason", apiKey: "max_rewarded_curations_per_season", label: "Max Rewarded Curations / Season", kind: "number", hint: "Per sentinel per season (default 100); 0 = no season cap" },
       // Media rules (chain docs/content-scanning.md §9): apply only to writes
       // the chain labels as media.
       { group: "Media", key: "mediaMinTrustLevel", apiKey: "media_min_trust_level", label: "Media Min Trust Level", kind: "number", hint: "Trust level (0-4) needed to post media without a bond" },
@@ -390,6 +395,8 @@ export const MODULES: Record<string, ModuleDef> = {
       { key: "maxRedemptionDelay", apiKey: "max_redemption_delay", label: "Max Redemption Delay (blocks)", kind: "bigint" },
       { key: "tradingFeeBps", apiKey: "trading_fee_bps", label: "Trading Fee (bps)", kind: "bigint", hint: "30 = 0.3%" },
       { key: "maxLmsrExponent", apiKey: "max_lmsr_exponent", label: "Max LMSR Exponent", kind: "string" },
+      { key: "minResolutionVolume", apiKey: "min_resolution_volume", label: "Min Resolution Volume", kind: "amount", hint: "Traded volume a market needs to resolve YES or NO; below it the market resolves invalid. 0 disables" },
+      { key: "twapWarmupBps", apiKey: "twap_warmup_bps", label: "TWAP Warmup (bps)", kind: "bigint", hint: "Share of a market's duration excluded from the start of the TWAP, 0 to 5000" },
     ],
   },
   name: {
@@ -492,6 +499,9 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Verifiers", key: "verifierOverturnBaseCooldown", apiKey: "verifier_overturn_base_cooldown", label: "Verifier Overturn Base Cooldown", kind: "duration", unit: "hours", unitDivisor: 3600 },
       { group: "Verifiers", key: "upheldToResetOverturns", apiKey: "upheld_to_reset_overturns", label: "Upheld To Reset Overturns", kind: "number" },
       { group: "Verifiers", key: "verifierUnbondCooldown", apiKey: "verifier_unbond_cooldown", label: "Verifier Unbond Cooldown", kind: "duration", unit: "hours", unitDivisor: 3600 },
+      { group: "Verifiers", key: "maxVerifierBond", apiKey: "max_verifier_bond", label: "Max Verifier Bond", kind: "dream", hint: "Most DREAM one verifier may keep bonded; 0 = no cap, otherwise at least the floor" },
+      { group: "Verifiers", key: "verifierInactivityUnbondEpochs", apiKey: "verifier_inactivity_unbond_epochs", label: "Verifier Inactivity Unbond (epochs)", kind: "bigint", hint: "Epochs without a verification, while others verify, before the uncommitted bond is queued for unbonding; 0 = never" },
+      { group: "Verifiers", key: "maxVerificationsPerSourcePerEpoch", apiKey: "max_verifications_per_source_per_epoch", label: "Max Verifications / Source / Epoch", kind: "number", hint: "Verifications of one remote source that count toward reward eligibility per epoch; 0 = uncapped" },
       // What a verifier is PAID moved to x/rep in chain commit 9033c4e
       // (min_epoch_verifications, min_verifier_accuracy, verifier_dream_reward,
       // max_verifier_dream_mint_per_epoch), leaving eligibility and slashing
@@ -508,6 +518,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Bridge Operators", key: "operatorRewardEpochBlocks", apiKey: "operator_reward_epoch_blocks", label: "Operator Reward Epoch (blocks)", kind: "bigint" },
       { group: "Bridge Operators", key: "minEpochVerifiedSubmissions", apiKey: "min_epoch_verified_submissions", label: "Min Epoch Verified Submissions", kind: "number", hint: "Submissions a verifier went on to verify, below which an operator draws nothing" },
       { group: "Bridge Operators", key: "maxUnverifiedRate", apiKey: "max_unverified_rate", label: "Max Unverified Rate", kind: "dec", hint: "Share of an operator's submissions that may go unverified before pay is withheld" },
+      { group: "Bridge Operators", key: "maxOperatorRewardPerEpoch", apiKey: "max_operator_reward_per_epoch", label: "Max Operator Reward / Epoch", kind: "amount", hint: "Most SPARK one operator receives per distribution across all bindings; 0 = no cap" },
 
       // Challenges & arbitration
       { group: "Challenges & Arbitration", key: "challengeWindow", apiKey: "challenge_window", label: "Challenge Window", kind: "duration", unit: "hours", unitDivisor: 3600 },
@@ -575,6 +586,8 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Curators", key: "curatorDemotionThreshold", apiKey: "curator_demotion_threshold", label: "Curator Demotion Threshold", kind: "dream" },
       { group: "Curators", key: "curatorOverturnDemotionStreak", apiKey: "curator_overturn_demotion_streak", label: "Curator Overturn Demotion Streak", kind: "bigint" },
       { group: "Curators", key: "curatorUnbondCooldown", apiKey: "curator_unbond_cooldown", label: "Curator Unbond Cooldown (blocks)", kind: "bigint" },
+      { group: "Curators", key: "maxCuratorBond", apiKey: "max_curator_bond", label: "Max Curator Bond", kind: "dream", hint: "Most DREAM one curator may keep bonded; 0 = no cap, otherwise at least the floor" },
+      { group: "Curators", key: "curatorInactivityUnbondEpochs", apiKey: "curator_inactivity_unbond_epochs", label: "Curator Inactivity Unbond (epochs)", kind: "bigint", hint: "Epochs without a rating, while others rate, before the uncommitted bond is queued for unbonding; 0 = never" },
 
       // Reviews
       { group: "Reviews", key: "maxTagsPerReview", apiKey: "max_tags_per_review", label: "Max Tags / Review", kind: "number" },
@@ -726,6 +739,8 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetRatio", apiKey: "retro_reward_budget_ratio", label: "Retro Reward Budget Ratio", kind: "dec" },
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetMin", apiKey: "retro_reward_budget_min", label: "Retro Reward Budget Min", kind: "dream" },
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetMax", apiKey: "retro_reward_budget_max", label: "Retro Reward Budget Max", kind: "dream" },
+      { group: "Nominations & Retro Rewards", key: "retroRewardMaxRecipientShare", apiKey: "retro_reward_max_recipient_share", label: "Retro Reward Max Recipient Share", kind: "dec", hint: "Share of the season's retro budget one member may receive; 0 = no cap" },
+      { group: "Nominations & Retro Rewards", key: "retroRewardMinStakersForFullFloor", apiKey: "retro_reward_min_stakers_for_full_floor", label: "Retro Reward Min Stakers For Full Floor", kind: "number", hint: "Distinct external stakers needed to unlock the whole budget floor; fewer scales it down. 0 disables" },
 
       // Retention
       { group: "Retention", key: "snapshotRetentionSeasons", apiKey: "snapshot_retention_seasons", label: "Snapshot Retention (seasons)", kind: "number" },
@@ -963,32 +978,40 @@ export const MODULES: Record<string, ModuleDef> = {
       // Initiative rewards
       { group: "Initiative Rewards", key: "completerShare", apiKey: "completer_share", label: "Completer Share", kind: "dec" },
       { group: "Initiative Rewards", key: "treasuryShare", apiKey: "treasury_share", label: "Treasury Share", kind: "dec" },
+      { group: "Initiative Rewards", key: "maxMemberInitiativeRewardShare", apiKey: "max_member_initiative_reward_share", label: "Max Member Initiative Reward Share", kind: "dec", hint: "Share of the season's initiative mint cap one member's completions may take; 0 = no cap" },
 
       // Initiative tiers — TierConfig nested messages reached via dot-path.
       { group: "Apprentice Tier", key: "apprenticeTier.maxBudget", apiKey: "apprentice_tier.max_budget", label: "Max Budget", kind: "dream" },
       { group: "Apprentice Tier", key: "apprenticeTier.minReputation", apiKey: "apprentice_tier.min_reputation", label: "Min Reputation", kind: "dec" },
       { group: "Apprentice Tier", key: "apprenticeTier.reputationCap", apiKey: "apprentice_tier.reputation_cap", label: "Reputation Cap", kind: "dec" },
       { group: "Apprentice Tier", key: "apprenticeTier.rewardMultiplier", apiKey: "apprentice_tier.reward_multiplier", label: "Reward Multiplier", kind: "dec" },
+      { group: "Apprentice Tier", key: "apprenticeTier.maxSpark", apiKey: "apprentice_tier.max_spark", label: "Max SPARK", kind: "amount", hint: "Treasury SPARK (reserved from the project plus group-sponsored) one initiative may carry; 0 = none" },
 
       { group: "Standard Tier", key: "standardTier.maxBudget", apiKey: "standard_tier.max_budget", label: "Max Budget", kind: "dream" },
       { group: "Standard Tier", key: "standardTier.minReputation", apiKey: "standard_tier.min_reputation", label: "Min Reputation", kind: "dec" },
       { group: "Standard Tier", key: "standardTier.reputationCap", apiKey: "standard_tier.reputation_cap", label: "Reputation Cap", kind: "dec" },
       { group: "Standard Tier", key: "standardTier.rewardMultiplier", apiKey: "standard_tier.reward_multiplier", label: "Reward Multiplier", kind: "dec" },
+      { group: "Standard Tier", key: "standardTier.maxSpark", apiKey: "standard_tier.max_spark", label: "Max SPARK", kind: "amount", hint: "Treasury SPARK (reserved from the project plus group-sponsored) one initiative may carry; 0 = none" },
 
       { group: "Expert Tier", key: "expertTier.maxBudget", apiKey: "expert_tier.max_budget", label: "Max Budget", kind: "dream" },
       { group: "Expert Tier", key: "expertTier.minReputation", apiKey: "expert_tier.min_reputation", label: "Min Reputation", kind: "dec" },
       { group: "Expert Tier", key: "expertTier.reputationCap", apiKey: "expert_tier.reputation_cap", label: "Reputation Cap", kind: "dec" },
       { group: "Expert Tier", key: "expertTier.rewardMultiplier", apiKey: "expert_tier.reward_multiplier", label: "Reward Multiplier", kind: "dec" },
+      { group: "Expert Tier", key: "expertTier.maxSpark", apiKey: "expert_tier.max_spark", label: "Max SPARK", kind: "amount", hint: "Treasury SPARK (reserved from the project plus group-sponsored) one initiative may carry; 0 = none" },
 
       { group: "Epic Tier", key: "epicTier.maxBudget", apiKey: "epic_tier.max_budget", label: "Max Budget", kind: "dream" },
       { group: "Epic Tier", key: "epicTier.minReputation", apiKey: "epic_tier.min_reputation", label: "Min Reputation", kind: "dec" },
       { group: "Epic Tier", key: "epicTier.reputationCap", apiKey: "epic_tier.reputation_cap", label: "Reputation Cap", kind: "dec" },
       { group: "Epic Tier", key: "epicTier.rewardMultiplier", apiKey: "epic_tier.reward_multiplier", label: "Reward Multiplier", kind: "dec" },
+      { group: "Epic Tier", key: "epicTier.maxSpark", apiKey: "epic_tier.max_spark", label: "Max SPARK", kind: "amount", hint: "Treasury SPARK (reserved from the project plus group-sponsored) one initiative may carry; 0 = none" },
 
       // Conviction
       { group: "Conviction", key: "convictionHalfLifeEpochs", apiKey: "conviction_half_life_epochs", label: "Conviction Half-Life (epochs)", kind: "bigint" },
       { group: "Conviction", key: "externalConvictionRatio", apiKey: "external_conviction_ratio", label: "External Conviction Ratio", kind: "dec", hint: "Fraction of the threshold that must come from members unaffiliated with the work. Divided by the per-member cap, it is the minimum number of distinct stakers" },
       { group: "Conviction", key: "convictionPerDream", apiKey: "conviction_per_dream", label: "Conviction Per DREAM", kind: "dec" },
+      { group: "Conviction", key: "newMemberExternalConvictionWeight", apiKey: "new_member_external_conviction_weight", label: "NEW Member External Conviction Weight", kind: "dec", hint: "Scales what a NEW staker adds to external conviction, in (0, 1]" },
+      { group: "Conviction", key: "provisionalMemberExternalConvictionWeight", apiKey: "provisional_member_external_conviction_weight", label: "PROVISIONAL Member External Conviction Weight", kind: "dec", hint: "At least the NEW weight; ESTABLISHED and above count in full" },
+      { group: "Conviction", key: "sparkConvictionWeight", apiKey: "spark_conviction_weight", label: "SPARK Conviction Weight", kind: "dec", hint: "DREAM-equivalent per SPARK when sizing required conviction; 0 disables SPARK scaling" },
 
       // Review periods
       { group: "Review Periods", key: "defaultReviewPeriodEpochs", apiKey: "default_review_period_epochs", label: "Default Review Period (epochs)", kind: "bigint" },
@@ -999,7 +1022,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Invitations", key: "invitationAccountabilityEpochs", apiKey: "invitation_accountability_epochs", label: "Invitation Accountability (epochs)", kind: "bigint" },
       { group: "Invitations", key: "referralRewardRate", apiKey: "referral_reward_rate", label: "Referral Reward Rate", kind: "dec" },
       { group: "Invitations", key: "invitationCostMultiplier", apiKey: "invitation_cost_multiplier", label: "Invitation Cost Multiplier", kind: "dec" },
-      { group: "Invitations", key: "invitationStakeBurnRate", apiKey: "invitation_stake_burn_rate", label: "Invitation Stake Burn Rate", kind: "dec", hint: "Fraction burned on acceptance (e.g. 0.10)" },
+      { group: "Invitations", key: "invitationStakeBurnRate", apiKey: "invitation_stake_burn_rate", label: "Invitation Stake Burn Rate", kind: "dec", hint: "Fraction of the held stake burned when the accountability window closes with the invitee neither proven nor zeroed (e.g. 0.15)" },
       { group: "Invitations", key: "invitationAcceptanceEpochs", apiKey: "invitation_acceptance_epochs", label: "Invitation Acceptance (epochs)", kind: "bigint", hint: "How long a pending invitation stays open before it expires and the inviter's stake unlocks. 0 = never expires" },
 
       // Trust levels — TrustLevelConfig nested messages reached via dot-path.
@@ -1016,6 +1039,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Trust Levels", key: "trustLevelConfig.establishedInvitationCredits", apiKey: "trust_level_config.established_invitation_credits", label: "ESTABLISHED Invitation Credits", kind: "number" },
       { group: "Trust Levels", key: "trustLevelConfig.trustedInvitationCredits", apiKey: "trust_level_config.trusted_invitation_credits", label: "TRUSTED Invitation Credits", kind: "number" },
       { group: "Trust Levels", key: "trustLevelConfig.coreInvitationCredits", apiKey: "trust_level_config.core_invitation_credits", label: "CORE Invitation Credits", kind: "number" },
+      { group: "Trust Levels", key: "establishedMinReviewedInitiatives", apiKey: "established_min_reviewed_initiatives", label: "ESTABLISHED Min Reviewed Initiatives", kind: "number", hint: "Completed interims plus reviewed or externally assigned initiatives needed for ESTABLISHED; 0 disables" },
 
       // Challenges
       { group: "Challenges", key: "minChallengeStake", apiKey: "min_challenge_stake", label: "Min Challenge Stake", kind: "dream" },
@@ -1173,6 +1197,10 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Reviewers", key: "minReviewerAgeBlocks", apiKey: "min_reviewer_age_blocks", label: "Min Reviewer Age (blocks)", kind: "bigint" },
       { group: "Reviewers", key: "reviewerDemotionCooldown", apiKey: "reviewer_demotion_cooldown", label: "Reviewer Demotion Cooldown (blocks)", kind: "bigint" },
       { group: "Reviewers", key: "reviewerUnbondCooldown", apiKey: "reviewer_unbond_cooldown", label: "Reviewer Unbond Cooldown (blocks)", kind: "bigint", hint: "Bond stays slashable this long after an unbond request, so open verdicts can still be charged" },
+      { group: "Reviewers", key: "maxReviewerBond", apiKey: "max_reviewer_bond", label: "Max Reviewer Bond", kind: "dream", hint: "Most DREAM one reviewer may keep bonded; 0 = no cap, otherwise at least the floor" },
+      { group: "Reviewers", key: "reviewerInactivityUnbondEpochs", apiKey: "reviewer_inactivity_unbond_epochs", label: "Reviewer Inactivity Unbond (epochs)", kind: "bigint", hint: "Epochs without a verdict, while others file, before the uncommitted bond is queued for unbonding; 0 = never" },
+      { group: "Reviewers", key: "blockReviewerAssigneeMemberStake", apiKey: "block_reviewer_assignee_member_stake", label: "Block Reviewer Assignee Member Stake", kind: "boolean", hint: "A reviewer may not review work by a member they hold a member stake on" },
+      { group: "Reviewers", key: "blockReviewerProjectStake", apiKey: "block_reviewer_project_stake", label: "Block Reviewer Project Stake", kind: "boolean", hint: "A reviewer may not review work under a project they hold a project stake on" },
 
       // Federation verifier pay, moved here from x/federation (chain commit
       // 9033c4e) when the verifier's accountability record moved onto the
@@ -1192,6 +1220,7 @@ export const MODULES: Record<string, ModuleDef> = {
       // Shared bonded-role funding. One capped claim on the community pool for
       // the whole module, divided internally by each pool's headroom.
       { group: "Role Rewards", key: "roleRewardInflationShare", apiKey: "role_reward_inflation_share", label: "Role Reward Inflation Share", kind: "dec", hint: "Share of the community pool's inflation income drawn per day; 0 disables the skim" },
+      { group: "Role Rewards", key: "maxRoleRewardPerHolderPerEpoch", apiKey: "max_role_reward_per_holder_per_epoch", label: "Max Role Reward / Holder / Epoch", kind: "amount", hint: "Most SPARK one bonded-role holder is paid from a role pool per rep epoch; 0 = no cap" },
 
       // Initiative review (chain commits 70dce72 / 32f2cee)
       { group: "Initiative Review", key: "reviewRequiredAboveBudget", apiKey: "review_required_above_budget", label: "Review Required Above Budget", kind: "dream", hint: "Budgets above this cannot complete without a reviewer verdict; 0 leaves review to project policy" },
@@ -1206,6 +1235,13 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Initiative Bounties", key: "minInitiativeBountyContribution", apiKey: "min_initiative_bounty_contribution", label: "Min Initiative Bounty Contribution", kind: "dream" },
       { group: "Initiative Bounties", key: "maxInitiativeBountyContributions", apiKey: "max_initiative_bounty_contributions", label: "Max Initiative Bounty Contributions", kind: "number", hint: "Contributions one initiative's bounty may hold" },
       { group: "Initiative Bounties", key: "initiativeBountyReclaimDelay", apiKey: "initiative_bounty_reclaim_delay", label: "Initiative Bounty Reclaim Delay (blocks)", kind: "bigint", hint: "Age a contribution must reach before its funder may reclaim it, while the initiative is unassigned" },
+      // SPARK pay (chain v1.1.2): sponsorships reuse the bounty contribution
+      // cap and reclaim delay above.
+      { group: "SPARK Pay", key: "minInitiativeSponsorship", apiKey: "min_initiative_sponsorship", label: "Min Initiative Sponsorship", kind: "amount", hint: "Smallest SPARK one sponsorship may escrow; 0 disables sponsorship" },
+      { group: "SPARK Pay", key: "maxTreasurySponsorshipSlots", apiKey: "max_treasury_sponsorship_slots", label: "Max Treasury Sponsorship Slots", kind: "number", hint: "Group policies that may sponsor one initiative, apart from the individual cap" },
+      { group: "SPARK Pay", key: "postCompletionAuditBps", apiKey: "post_completion_audit_bps", label: "Post-Completion Audit (bps)", kind: "number", hint: "Chance an unchallenged SPARK-paying initiative gets a random audit interim; 0 disables" },
+      { group: "SPARK Pay", key: "maxSessionSparkReward", apiKey: "max_session_spark_reward", label: "Max Session SPARK Reward", kind: "amount", hint: "Most spark_reward a session key may reserve at creation; 0 disables it under session keys" },
+      { group: "SPARK Pay", key: "maxSessionStakeAmount", apiKey: "max_session_stake_amount", label: "Max Session Stake Amount", kind: "dream", hint: "Most DREAM one session-key MsgStake may stake; 0 disables staking under session keys" },
 
       { group: "Initiative Review", key: "permissionlessMinReviewBountyRate", apiKey: "permissionless_min_review_bounty_rate", label: "Permissionless Min Review Bounty Rate", kind: "dec", hint: "Fraction of budget a permissionless initiative escrows at creation, above the review threshold" },
 

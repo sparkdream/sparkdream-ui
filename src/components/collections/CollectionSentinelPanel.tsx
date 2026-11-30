@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import RoleBondLimits from "@/components/RoleBondLimits";
 import Link from "next/link";
 import {
   getBondedRole,
@@ -319,6 +320,7 @@ export default function CollectionSentinelPanel({ onViewCollection }: Props) {
                 ` · Min trust: ${config.min_trust_level.replace("TRUST_LEVEL_", "")}`}
             </p>
           )}
+          <RoleBondLimits config={config} action="a moderation action" className="-mt-3 mb-4" />
           {cannotBond && (
             <p className="mb-3 text-xs text-zinc-500">
               Bonding as a sentinel is open to members. Ask any existing{" "}
@@ -418,6 +420,7 @@ export default function CollectionSentinelPanel({ onViewCollection }: Props) {
                 </div>
               )}
             </div>
+            <RoleBondLimits config={config} action="a moderation action" className="mt-3" />
             {config && (
               <div className="mt-3 grid grid-cols-2 gap-3 border-t border-zinc-800/60 pt-3 text-xs text-zinc-500 sm:grid-cols-4">
                 <div>

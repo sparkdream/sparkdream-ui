@@ -39,6 +39,18 @@ export interface Market {
   twap_accumulator?: string;
   twap_last_height?: string;
   start_height?: string;
+
+  // Chain v1.1.2. For a Confidence Vote market, the policy address of the
+  // council it judges: that council's members may not trade in it.
+  target_group_policy?: string;
+  // Cumulative gross traded volume (base denom units).
+  total_volume?: string;
+  // Height the TWAP starts accumulating from, after the warmup share of the
+  // market's duration. Equal to start_height on older markets.
+  twap_start_height?: string;
+  // Volume the market needs to resolve YES or NO, snapshotted at creation;
+  // below it the market resolves invalid. "0" = no floor.
+  min_resolution_volume?: string;
 }
 
 export interface FutarchyParams {
@@ -48,6 +60,8 @@ export interface FutarchyParams {
   max_redemption_delay: string;
   trading_fee_bps: string;
   max_lmsr_exponent: string;
+  min_resolution_volume?: string;
+  twap_warmup_bps?: string;
 }
 
 // Market status string values (set by the keeper/EndBlocker).

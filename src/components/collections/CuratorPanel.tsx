@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import RoleBondLimits from "@/components/RoleBondLimits";
 import Link from "next/link";
 import {
   getBondedRole,
@@ -218,6 +219,7 @@ export default function CuratorPanel() {
           </p>
           <div className="mb-4 space-y-0.5 text-xs text-zinc-500">
             {config && <p>Minimum bond: {formatAmount(config.min_bond)} {dream}</p>}
+            <RoleBondLimits config={config} action="rating a collection" />
             {minTrust && minTrust !== "TRUST_LEVEL_UNSPECIFIED" && (
               <p>Minimum trust: {minTrust.replace("TRUST_LEVEL_", "")}</p>
             )}
@@ -324,6 +326,7 @@ export default function CuratorPanel() {
               </div>
             </div>
 
+            <RoleBondLimits config={config} action="rating a collection" className="mt-3" />
             {config && (
               <div className="mt-3 grid grid-cols-2 gap-3 border-t border-zinc-800/60 pt-3 text-xs text-zinc-500 sm:grid-cols-4">
                 <div>

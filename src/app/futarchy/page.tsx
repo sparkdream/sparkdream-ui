@@ -408,10 +408,14 @@ export default function FutarchyPage() {
         const bx = Math.abs(lmsrYesProb(b) - 0.5);
         return bx - ax;
       }
-      // "volume" — we don't have a per-market volume field; proxy with pool sum.
-      const aVol = bigIntFromOptional(a.pool_yes) + bigIntFromOptional(a.pool_no);
-      const bVol = bigIntFromOptional(b.pool_yes) + bigIntFromOptional(b.pool_no);
-      return Number(bVol - aVol);
+      // "volume": total_volume from chain v1.1.2; older markets without it
+      // fall back to the pool sum.
+      const vol = (m: Market) =>
+        m.total_volume !== undefined
+          ? bigIntFromOptional(m.total_volume)
+          : bigIntFromOptional(m.pool_yes) + bigIntFromOptional(m.pool_no);
+      const d = vol(b) - vol(a);
+      return d > BigInt(0) ? 1 : d < BigInt(0) ? -1 : 0;
     });
 
     return out;
@@ -783,6 +787,14 @@ function FeaturedHero({
   const ends = formatBlocksTo(market.end_block, currentBlock);
   const liq = formatDream(remainingLiquidity(market));
   const twap = isActive ? runningTwap(market, currentBlock, yesProb) : null;
+  const big = (v?: string) => (v && /^\d+$/.test(v) ? BigInt(v) : BigInt(0));
+  const volume = big(market.total_volume);
+  const minVolume = big(market.min_resolution_volume);
+  const tStart = twapStart(market);
+  const warmupEnds =
+    tStart > Number(market.start_height || 0) && currentBlock !== null && Number(currentBlock) < tStart
+      ? tStart
+      : null;
 
   // Confidence-vote markets get an effect strip showing what each outcome
   // does to council tenure. The numbers come from x/commons hooks.go:
@@ -819,7 +831,28 @@ function FeaturedHero({
                 Time-weighted YES <b>{(twap * 100).toFixed(1)}%</b>
               </span>
             )}
+            {isActive && twap === null && warmupEnds !== null && (
+              <span className="m" title="The opening share of the market's life is left out of the time-weighted price, so an early trade can't fix it before others react.">
+                Time-weighting starts <b>block {warmupEnds}</b>
+              </span>
+            )}
+            {minVolume > BigInt(0) && (
+              <span
+                className="m"
+                title="Traded volume the market needs to resolve YES or NO. Below it the market resolves invalid and everyone redeems at the settlement price."
+              >
+                Volume{" "}
+                <b className={volume < minVolume ? "urgent" : ""}>
+                  {formatDream(volume.toString())} of {formatDream(minVolume.toString())} {config.displayDenom}
+                </b>
+              </span>
+            )}
           </div>
+          {isConf && market.target_group_policy && (
+            <p className="subtitle">
+              Members of the council this vote judges can&apos;t trade in it.
+            </p>
+          )}
 
           {isConf && (
             <div className="sd-fut-hero-effects">
@@ -1823,10 +1856,18 @@ function parseShareDenom(denom: string): { marketId: string; outcome: "yes" | "n
 // x/futarchy resolution.go). Null for markets without TWAP fields.
 function runningTwap(m: Market, currentBlock: bigint | null, yesProb: number): number | null {
   if (!m.twap_accumulator || !m.start_height || currentBlock === null) return null;
-  const start = Number(m.start_height);
-  const last = Number(m.twap_last_height || m.start_height);
+  const start = twapStart(m);
+  const last = Math.max(Number(m.twap_last_height || m.start_height), start);
   const now = Math.min(Number(currentBlock), Number(m.end_block));
   const acc = parseFloat(m.twap_accumulator);
   if (!Number.isFinite(acc) || !(now > start)) return null;
   return (acc + yesProb * Math.max(0, now - last)) / (now - start);
+}
+
+// Where the TWAP window opens (x/futarchy marketTwapStart): after the warmup
+// snapshotted at creation (chain v1.1.2), else at the market's start.
+function twapStart(m: Market): number {
+  const start = Number(m.start_height || 0);
+  const t = Number(m.twap_start_height || 0);
+  return t > start && t < Number(m.end_block) ? t : start;
 }

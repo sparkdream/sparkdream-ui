@@ -68,6 +68,15 @@ export interface RepMember {
   zk_key_cooldown_exempt?: boolean;
   /** The key was cleared (MsgClearZkPublicKey); the next registration still waits the delay. */
   zk_key_cleared?: boolean;
+  /** DREAM minted this season by initiatives this member completed, bounded
+   * by max_member_initiative_reward_share of the season cap (chain v1.1.2).
+   * Valid for last_initiative_reward_season only. */
+  initiative_rewards_this_season?: string;
+  last_initiative_reward_season?: string;
+  /** Completed initiatives that were externally assigned or approved by an
+   * independent reviewer. With completed_interims_count it counts toward
+   * established_min_reviewed_initiatives. */
+  completed_verified_initiatives_count?: number;
 }
 
 // ---- Member key migration ----------------------------------------------------
@@ -279,6 +288,12 @@ export interface RepProject {
    * exceed these. Empty or "0" on permissionless projects. */
   requested_budget?: string;
   requested_spark?: string;
+  /** uspark live initiatives have reserved and not yet been paid (chain
+   * v1.1.2). spent_spark + allocated_spark <= approved_spark. */
+  allocated_spark?: string;
+  /** Policy address the escrowed SPARK came from; the unspent remainder goes
+   * back to it when the project ends. Empty when no SPARK was approved. */
+  spark_funder?: string;
 }
 
 export interface Initiative {
@@ -355,6 +370,12 @@ export interface Initiative {
    * review_required_above_budget threshold still applies on top.
    */
   required_verifiers?: number;
+  /**
+   * uspark reserved for the assignee from the project's escrowed SPARK (chain
+   * v1.1.2). Paid on completion, released back to the project on close or
+   * rejection. Zero on permissionless projects.
+   */
+  spark_reward?: string;
 }
 
 /**
@@ -564,6 +585,44 @@ export interface InitiativeBountyResponse {
   reclaim_status?: InitiativeBountyReclaimStatus[];
 }
 
+/**
+ * SPARK escrowed against one initiative by sponsors (members or group
+ * policies), paid to the assignee in full if it completes and refunded
+ * otherwise (chain v1.1.2). The SPARK counterpart of InitiativeBounty: no
+ * transfer tax and no receive limits, since SPARK is freely transferable.
+ */
+export interface InitiativeSponsorship {
+  initiative_id: string;
+  /** Total uspark escrowed and unpaid. */
+  amount: string;
+  contributions?: SponsorshipContribution[];
+  /** The part of amount group policies put in. With the initiative's
+   * spark_reward it is what the tier's max_spark caps. */
+  treasury_amount: string;
+}
+
+export interface SponsorshipContribution {
+  sponsor: string;
+  amount: string;
+  funded_at: string;
+  /** True when the sponsor is a group policy. */
+  group?: boolean;
+  refund_parent?: string;
+}
+
+export interface SponsorshipReclaimStatus {
+  sponsor: string;
+  amount: string;
+  reclaimable_at_height: string;
+  /** False whenever the initiative is not OPEN, regardless of height. */
+  reclaimable: boolean;
+}
+
+export interface InitiativeSponsorshipResponse {
+  sponsorship: InitiativeSponsorship;
+  reclaim_status?: SponsorshipReclaimStatus[];
+}
+
 export interface RepStake {
   id: string;
   staker: string;
@@ -585,7 +644,29 @@ export interface Invitation {
   status: string;
   created_at: string;
   accepted_at: string;
+  /** Last rep epoch of the inviter accountability window. */
+  accountability_end_epoch?: string;
+  /** The inviter's stake is still locked, waiting for the invitee's outcome
+   * (chain v1.1.2). Set at acceptance, cleared when settled. */
+  stake_held?: boolean;
+  /** How the held stake was settled; UNSPECIFIED while pending or held. */
+  stake_settlement?: string;
 }
+
+export const InvitationStakeSettlement = {
+  UNSPECIFIED: "INVITATION_STAKE_SETTLEMENT_UNSPECIFIED",
+  PROVEN: "INVITATION_STAKE_SETTLEMENT_PROVEN",
+  FAILED: "INVITATION_STAKE_SETTLEMENT_FAILED",
+  LAPSED: "INVITATION_STAKE_SETTLEMENT_LAPSED",
+  INVITER_ZEROED: "INVITATION_STAKE_SETTLEMENT_INVITER_ZEROED",
+} as const;
+
+export const INVITATION_STAKE_SETTLEMENT_LABELS: Record<string, string> = {
+  [InvitationStakeSettlement.PROVEN]: "Stake returned: invitee proven",
+  [InvitationStakeSettlement.FAILED]: "Stake burned: invitee zeroed",
+  [InvitationStakeSettlement.LAPSED]: "Stake returned, less the burn",
+  [InvitationStakeSettlement.INVITER_ZEROED]: "Stake lost with your balance",
+};
 
 export interface Challenge {
   id: string;
@@ -612,6 +693,11 @@ export interface Challenge {
    * against a standard the author agreed to before starting.
    */
   criteria_id?: string;
+  /** Filed anonymously through x/shield (chain v1.1.2): ESTABLISHED+ only,
+   * no DREAM stake and no challenger reward. */
+  anonymous?: boolean;
+  /** Initiative review_round when filed. */
+  review_round?: number;
 }
 
 export interface Tag {
@@ -1208,6 +1294,12 @@ export interface BondedRoleConfig {
   overturn_base_cooldown?: string;
   /** Doubles the lockout per consecutive overturn, capped at 7 days. */
   overturn_cooldown_escalates?: boolean;
+  /** Most micro-DREAM one holder may keep bonded in this role (chain v1.1.2).
+   * Empty or "0" = no cap. */
+  max_bond?: string;
+  /** Consecutive epochs without a role action (while others act) before the
+   * uncommitted bond is queued for unbonding. "0" = never. */
+  inactivity_unbond_epochs?: string;
 }
 
 export interface BondedRoleResponse {

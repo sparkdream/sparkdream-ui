@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import RoleBondLimits from "@/components/RoleBondLimits";
 import { getBondedRole, getBondedRoleConfig } from "@/lib/api";
 import { errorKind } from "@/lib/errors";
 import { RepMsgTypeUrls } from "@/lib/tx";
@@ -133,6 +134,10 @@ export default function VerifierBondPanel({ onChanged }: { onChanged?: () => voi
           one, if you are a member at {config?.min_trust_level?.replace("TRUST_LEVEL_", "").toLowerCase() || "the required trust"} or
           above.
         </p>
+      )}
+
+      {role !== undefined && !loadError && (
+        <RoleBondLimits config={config} action="verifying content" className="mt-2" />
       )}
 
       {role && (

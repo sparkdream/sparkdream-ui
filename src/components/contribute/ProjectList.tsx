@@ -1,6 +1,7 @@
 "use client";
 
 import StakeOnTarget from "@/components/StakeOnTarget";
+import CopyableAddress from "@/components/CopyableAddress";
 import { StakeTargetType } from "@/types/rep";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
@@ -535,8 +536,12 @@ export default function ProjectList() {
           ) : (
             <div className="mb-3 rounded-lg border border-amber-900/50 bg-amber-900/10 px-3 py-2 text-xs text-amber-300/90">
               Sent to the council you pick below for approval. If approved,
-              completing initiatives under this project mints {dream} (and SPARK)
-              up to your requested cap — they&apos;re the spending authority.
+              completing initiatives under this project mints {dream}{" "}
+              up to the approved budget. Any SPARK approved is never minted: it is moved
+              from the council&apos;s treasury into escrow, paid to assignees as
+              their initiatives complete, and the rest goes back when the
+              project ends. The council is the spending authority, and you are
+              recused from its vote on your own project.
               Up to{" "}
               <span className="font-medium text-amber-200">
                 {largeProjectThresholdDream} {dream}
@@ -799,6 +804,30 @@ export default function ProjectList() {
                       <dt className="text-xs text-zinc-500">SPARK approved</dt>
                       <dd className="text-zinc-300">{formatDream(p.approved_spark)}</dd>
                     </div>
+                    {/* SPARK accounting (chain v1.1.2): the approving treasury
+                        escrows approved_spark, initiatives reserve from it as
+                        spark_reward, and what is left goes back to the funder
+                        when the project ends. */}
+                    {p.approved_spark && p.approved_spark !== "0" && (
+                      <>
+                        <div>
+                          <dt className="text-xs text-zinc-500">SPARK reserved</dt>
+                          <dd className="text-zinc-300">{formatDream(p.allocated_spark || "0")}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-zinc-500">SPARK paid</dt>
+                          <dd className="text-zinc-300">{formatDream(p.spent_spark || "0")}</dd>
+                        </div>
+                        {p.spark_funder && (
+                          <div className="col-span-2">
+                            <dt className="text-xs text-zinc-500">SPARK funded by</dt>
+                            <dd className="text-zinc-300">
+                              <CopyableAddress className="font-mono text-xs" address={p.spark_funder} />
+                            </dd>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </dl>
                   {p.tags?.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">

@@ -101,6 +101,7 @@ import type {
   ChallengesByInitiativeResponse,
   ReviewBountyResponse,
   InitiativeBountyResponse,
+  InitiativeSponsorshipResponse,
   EscalatedReviewsResponse,
   RoleRewardPoolsResponse,
   RoleActivityResponse,
@@ -1451,6 +1452,15 @@ export async function reviewBounty(initiativeId: string): Promise<ReviewBountyRe
 export async function initiativeBounty(initiativeId: string): Promise<InitiativeBountyResponse> {
   return get<InitiativeBountyResponse>(
     `/sparkdream/rep/v1/initiative_bounty/${initiativeId}`
+  );
+}
+
+/** SPARK sponsors escrowed against an initiative for its assignee, paid on
+ *  completion and refunded otherwise, with each sponsor's reclaim state
+ *  (chain v1.1.2). */
+export async function initiativeSponsorship(initiativeId: string): Promise<InitiativeSponsorshipResponse> {
+  return get<InitiativeSponsorshipResponse>(
+    `/sparkdream/rep/v1/initiative_sponsorship/${initiativeId}`
   );
 }
 

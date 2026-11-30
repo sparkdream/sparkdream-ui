@@ -5,7 +5,8 @@ import type { SessionParams } from "@/types/session";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { sessionKeyGrantMsg } from "@/lib/grantMsgs";
-import { parseSparkToUspark } from "@/lib/utils";
+import { parseDreamToUdream, parseSparkToUspark } from "@/lib/utils";
+import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { NARROW_SESSION_MAX_MSG_TYPES, durationSeconds, int, isNarrowSession, msgTypeLabel } from "@/lib/grants";
 import NumberInput from "@/components/NumberInput";
 import { AddressInput, ConsentNotice, Field, FormActions, FormShell, INPUT_CLASS, useResolvedAddress } from "./fields";
@@ -25,6 +26,7 @@ export default function SessionKeyForm({
 }) {
   const { signerAddress, signAndBroadcast } = useWallet();
   const { config: { denom: DENOM, displayDenom: DISPLAY } } = useChainConfig();
+  const dream = useDreamDenom();
 
   // Caps from live params; fallbacks match the chain defaults.
   const broadMaxDays = Math.max(1, Math.floor((durationSeconds(params?.max_expiration) || 7 * DAY) / DAY));
@@ -44,6 +46,12 @@ export default function SessionKeyForm({
   const [days, setDays] = useState(String(broadMaxDays));
   const [execs, setExecs] = useState(String(maxExec));
   const [selfRevoke, setSelfRevoke] = useState(false);
+  // Optional value budgets (chain v1.1.2), whole units as typed. Empty = no
+  // cap beyond the chain's own ceiling.
+  const [sparkPerExec, setSparkPerExec] = useState("");
+  const [sparkTotal, setSparkTotal] = useState("");
+  const [dreamPerExec, setDreamPerExec] = useState("");
+  const [dreamTotal, setDreamTotal] = useState("");
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +61,14 @@ export default function SessionKeyForm({
   const n = parseInt(execs, 10) || 0;
   const typeCount = types.length + (selfRevoke ? 1 : 0);
   const narrow = isNarrowSession(types, selfRevoke);
+  // Budgets only bind rep actions (initiative SPARK, staking, DREAM locks).
+  const repSelected = types.some((t) => t.startsWith("/sparkdream.rep.v1."));
+  const budgetInputs: [string, string, (v: string) => string | null][] = [
+    [sparkPerExec, `${DISPLAY} per use`, parseSparkToUspark],
+    [sparkTotal, `${DISPLAY} in total`, parseSparkToUspark],
+    [dreamPerExec, `${dream} per use`, parseDreamToUdream],
+    [dreamTotal, `${dream} in total`, parseDreamToUdream],
+  ];
   const maxDays = narrow ? narrowMaxDays : broadMaxDays;
 
   function validate(): string | null {
@@ -65,6 +81,9 @@ export default function SessionKeyForm({
     if (d < 1 || d > maxDays) return `Duration must be between 1 and ${maxDays} days`;
     if (n < 1 || n > maxExec) return `Uses must be between 1 and ${maxExec.toLocaleString()}`;
     if (note.length > 256) return "Note is limited to 256 characters";
+    for (const [v, label, parse] of budgetInputs) {
+      if (v.trim() && parse(v.trim()) === null) return `Enter a valid amount for ${label}`;
+    }
     return null;
   }
 
@@ -87,7 +106,21 @@ export default function SessionKeyForm({
             expiresAt: new Date(Date.now() + (d * DAY - 60) * 1000),
             note,
           },
-          { allowedMsgTypes: types, denom: DENOM, spendLimit: spendBase ?? "0", maxExecCount: n, allowSelfRevoke: selfRevoke },
+          {
+            allowedMsgTypes: types,
+            denom: DENOM,
+            spendLimit: spendBase ?? "0",
+            maxExecCount: n,
+            allowSelfRevoke: selfRevoke,
+            budgets: repSelected
+              ? {
+                  maxSparkPerExec: parseSparkToUspark(sparkPerExec.trim()) ?? undefined,
+                  maxSparkTotal: parseSparkToUspark(sparkTotal.trim()) ?? undefined,
+                  maxDreamPerExec: parseDreamToUdream(dreamPerExec.trim()) ?? undefined,
+                  maxDreamTotal: parseDreamToUdream(dreamTotal.trim()) ?? undefined,
+                }
+              : undefined,
+          },
         ),
       ]);
       onDone();
@@ -190,6 +223,38 @@ export default function SessionKeyForm({
           />
         </Field>
       </div>
+
+      {repSelected && (
+        <div>
+          <span className="text-sm font-medium text-zinc-300">Value limits (optional)</span>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Cap the {DISPLAY} this key may reserve for initiatives and the {dream}{" "}
+            it may stake or lock for you. Leave empty for no limit beyond the chain&apos;s own.
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {(
+              [
+                ["sk-spark-exec", `${DISPLAY} per use`, sparkPerExec, setSparkPerExec],
+                ["sk-spark-total", `${DISPLAY} total`, sparkTotal, setSparkTotal],
+                ["sk-dream-exec", `${dream} per use`, dreamPerExec, setDreamPerExec],
+                ["sk-dream-total", `${dream} total`, dreamTotal, setDreamTotal],
+              ] as const
+            ).map(([id, label, value, set]) => (
+              <Field key={id} id={id} label={label}>
+                <input
+                  id={id}
+                  type="text"
+                  inputMode="decimal"
+                  value={value}
+                  onChange={(e) => set(e.target.value)}
+                  placeholder="No limit"
+                  className={INPUT_CLASS}
+                />
+              </Field>
+            ))}
+          </div>
+        </div>
+      )}
 
       <label className="flex items-start gap-2 text-sm text-zinc-300">
         <input type="checkbox" className="mt-1" checked={selfRevoke} onChange={(e) => setSelfRevoke(e.target.checked)} />

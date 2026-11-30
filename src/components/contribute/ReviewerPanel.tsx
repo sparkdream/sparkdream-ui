@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import RoleBondLimits from "@/components/RoleBondLimits";
 import Link from "next/link";
 import {
   escalatedReviews,
@@ -330,6 +331,7 @@ export default function ReviewerPanel() {
           </p>
           <div className="mb-4 space-y-0.5 text-xs text-zinc-500">
             {config && <p>Minimum bond: {formatSpark(config.min_bond)} {dream}</p>}
+            <RoleBondLimits config={config} action="filing a verdict" />
             {config?.min_age_blocks && config.min_age_blocks !== "0" && (
               <p>
                 Must stay bonded {Number(config.min_age_blocks).toLocaleString()} blocks before

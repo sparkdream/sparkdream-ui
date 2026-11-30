@@ -18,7 +18,8 @@ import {
   getRepParams,
 } from "@/lib/api";
 import type { InitiativeSortKey } from "@/lib/api";
-import { truncateAddress, formatDurationApprox } from "@/lib/utils";
+import { truncateAddress, formatDurationApprox, formatSpark, parseSparkToUspark } from "@/lib/utils";
+import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useBlockClock, formatBlockEta } from "@/hooks/useBlockClock";
 import { useCommonsCouncil } from "@/hooks/useCommonsCouncil";
 import { useDisplayName } from "@/hooks/useDisplayName";
@@ -53,6 +54,7 @@ import TrendingRailCard from "@/components/contribute/TrendingRailCard";
 import InitiativeReviewPanel from "@/components/contribute/InitiativeReviewPanel";
 import InitiativeChallengePanel from "@/components/contribute/InitiativeChallengePanel";
 import InitiativeBountyPanel from "@/components/contribute/InitiativeBountyPanel";
+import InitiativeSparkPanel from "@/components/contribute/InitiativeSparkPanel";
 import { useSearchShortcut } from "@/hooks/useSearchShortcut";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
@@ -205,6 +207,9 @@ type TierConfig = {
   minRep: number;
   /** Largest budget the tier accepts, in micro-DREAM. */
   maxBudgetMicro: bigint;
+  /** Treasury SPARK (reserved plus group-sponsored) one initiative of the
+   * tier may carry, in uspark (chain v1.1.2). Zero = none. */
+  maxSparkMicro: bigint;
 };
 
 // Reputation reads as a whole number at these magnitudes (tier floors are
@@ -615,6 +620,7 @@ function AssigneeName({ address }: { address: string }) {
 
 export default function InitiativeList() {
   const dream = useDreamDenom();
+  const sparkDenom = useChainConfig().config.displayDenom;
   const { address, signAndBroadcast } = useWallet();
   const { isMine } = useMyAliases();
   const router = useRouter();
@@ -778,6 +784,10 @@ export default function InitiativeList() {
             minRep: Number.isFinite(min) ? min : 0,
             maxBudgetMicro:
               typeof max === "string" && /^\d+$/.test(max) ? BigInt(max) : BigInt(0),
+            maxSparkMicro:
+              typeof cfg?.max_spark === "string" && /^\d+$/.test(cfg.max_spark)
+                ? BigInt(cfg.max_spark)
+                : BigInt(0),
           };
         };
         setTierConfigs({
@@ -856,6 +866,9 @@ export default function InitiativeList() {
   const [tierTouched, setTierTouched] = useState(false);
   const [formCategory, setFormCategory] = useState<string>(InitiativeCategory.FEATURE);
   const [formBudget, setFormBudget] = useState("");
+  // SPARK reserved for the assignee from the project's escrowed SPARK (chain
+  // v1.1.2). Budget-backed projects with approved SPARK only.
+  const [formSparkReward, setFormSparkReward] = useState("");
   // Acceptance criteria: the definition of done, pre-committed before any work
   // starts and immutable afterwards. Optional, and empty by default — an
   // initiative with none can only ever be challenged free-form, which is what
@@ -904,6 +917,24 @@ export default function InitiativeList() {
     () => projects.find((p) => p.id === formProjectId)?.permissionless === true,
     [projects, formProjectId],
   );
+
+  // What the selected project can still put toward a new initiative's
+  // spark_reward, and the bound the chain checks at creation (spark_pay.go):
+  // unreserved SPARK, the initiative's DREAM share of the project, and the
+  // tier's max_spark. Null when the project carries no SPARK.
+  const sparkRewardRoom = useMemo(() => {
+    const p = projects.find((x) => x.id === formProjectId);
+    const big = (v?: string) => (v && /^\d+$/.test(v) ? BigInt(v) : BigInt(0));
+    const approved = big(p?.approved_spark);
+    if (!p || p.permissionless || approved === BigInt(0)) return null;
+    const unreservedRaw = approved - big(p.spent_spark) - big(p.allocated_spark);
+    const unreserved = unreservedRaw > BigInt(0) ? unreservedRaw : BigInt(0);
+    const approvedBudget = big(p.approved_budget);
+    const share = approvedBudget > BigInt(0) ? (budgetMicro * approved) / approvedBudget : BigInt(0);
+    const tierCap = tierConfigs[formTier]?.maxSparkMicro ?? BigInt(0);
+    const room = [unreserved, share, tierCap].reduce((a, b) => (b < a ? b : a));
+    return { unreserved, share, tierCap, room };
+  }, [projects, formProjectId, budgetMicro, tierConfigs, formTier]);
 
   // One page of the list backing the current tab, sorted chain-side.
   //
@@ -1006,6 +1037,17 @@ export default function InitiativeList() {
     return () => { cancelled = true; };
   }, []);
 
+  // Re-read projects after a SPARK reservation moves allocated_spark, so the
+  // next reservation's room is computed from fresh accounting.
+  const reloadProjects = useCallback(async () => {
+    try {
+      const res = await listRepProjects({ limit: "200" });
+      setProjects(res.project || []);
+    } catch {
+      /* keep the last list */
+    }
+  }, []);
+
   // Members for the assign picker, loaded on first open. Names come from one
   // reverse-resolve per member — cheap at this list's size, and the label
   // degrades to the bare address when an address has no registered name.
@@ -1063,6 +1105,11 @@ export default function InitiativeList() {
       setSubmitting(true);
       setCreateError(null);
       const budgetAmount = formBudget ? (BigInt(Math.floor(parseFloat(formBudget) * 1e6))).toString() : "0";
+      const sparkReward = sparkRewardRoom ? parseSparkToUspark(formSparkReward.trim()) : null;
+      if (formSparkReward.trim() && sparkRewardRoom && sparkReward === null) {
+        setCreateError(`Enter a valid ${sparkDenom} amount`);
+        return;
+      }
       const tagMsgs = buildCreateTagMsgs(address, formTags, availableTags);
       await signAndBroadcast([
         ...tagMsgs,
@@ -1091,6 +1138,9 @@ export default function InitiativeList() {
             tier: BigInt(initiativeTierFromJSON(formTier)),
             category: BigInt(initiativeCategoryFromJSON(formCategory)),
             budget: budgetAmount,
+            // Optional, declared like budget: left out (undefined) the message
+            // signs the same bytes as before the field existed.
+            ...(sparkReward && sparkReward !== "0" ? { sparkReward } : {}),
             // The definition of done, immutable from here on. Chain commit
             // 70dce72 replaced template_id (which resolved against a registry
             // no message could write to) with these per-initiative criteria.
@@ -1115,6 +1165,7 @@ export default function InitiativeList() {
       setFormDesc("");
       setFormTags([]);
       setFormBudget("");
+      setFormSparkReward("");
       setFormCriteria([]);
       setTierTouched(false);
       await fetchInitiatives(tab, projectFilter, sort);
@@ -1767,6 +1818,43 @@ export default function InitiativeList() {
               />
             </div>
 
+            {/* SPARK for the assignee, reserved from what the council escrowed
+                for this project. Only offered when the project holds SPARK;
+                the chain bounds it three ways and the tightest one is shown. */}
+            {sparkRewardRoom && (
+              <div>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={`${sparkDenom} reward (optional)`}
+                  value={formSparkReward}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "" || /^\d*\.?\d*$/.test(v)) setFormSparkReward(v);
+                  }}
+                  className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+                />
+                <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                  Paid to the assignee on completion from the project&apos;s escrowed {sparkDenom}.
+                  Up to {formatSpark(sparkRewardRoom.room)} {sparkDenom} for this budget and tier
+                  (project unreserved {formatSpark(sparkRewardRoom.unreserved)}, budget share{" "}
+                  {formatSpark(sparkRewardRoom.share)}, tier cap {formatSpark(sparkRewardRoom.tierCap)}).
+                  More {sparkDenom} raises the conviction the work needs. Through a session key the
+                  chain caps this lower; the project creator can reserve more later.
+                </p>
+                {(() => {
+                  const want = parseSparkToUspark(formSparkReward.trim());
+                  if (!want || BigInt(want) <= sparkRewardRoom.room) return null;
+                  return (
+                    <p className="mt-1 text-xs text-red-400">
+                      {formatSpark(want)} {sparkDenom} is above what this initiative may reserve.
+                      Creating it will be rejected.
+                    </p>
+                  );
+                })()}
+              </div>
+            )}
+
             {/* Acceptance criteria. Optional, and worth saying why they are
                 worth writing: they are fixed before any work starts, so they
                 give a challenger something objective to point at and a reviewer
@@ -2287,6 +2375,11 @@ export default function InitiativeList() {
                     <span>{INITIATIVE_CATEGORY_LABELS[ini.category] || ini.category}</span>
                     <span className="text-zinc-700">·</span>
                     <span className="font-mono">{formatDream(ini.budget)} {dream}</span>
+                    {ini.spark_reward && ini.spark_reward !== "0" && (
+                      <span className="font-mono" title={`${sparkDenom} reserved from the project, paid on completion`}>
+                        + {formatSpark(ini.spark_reward)} {sparkDenom}
+                      </span>
+                    )}
                     {ini.assignee && (
                       <>
                         <span className="text-zinc-700">·</span>
@@ -2793,6 +2886,19 @@ export default function InitiativeList() {
                     initiative={ini}
                     projectCreator={projectCreatorById.get(ini.project_id)}
                     onChanged={() => { void fetchInitiatives(tab, projectFilter, sort); }}
+                  />
+
+                  {/* SPARK for the assignee: reserved from the project's
+                      escrowed SPARK, or sponsored by members and groups
+                      (chain v1.1.2). Paid with the DREAM reward. */}
+                  <InitiativeSparkPanel
+                    initiative={ini}
+                    project={projects.find((p) => p.id === ini.project_id)}
+                    isOpsCommitteeMember={isOpsCommitteeMember}
+                    onChanged={() => {
+                      void fetchInitiatives(tab, projectFilter, sort);
+                      void reloadProjects();
+                    }}
                   />
 
                   {/* The bonded-reviewer gate: verdicts filed on the deliverable,

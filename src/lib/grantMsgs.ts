@@ -44,8 +44,21 @@ function grant(base: GrantBase, payload: Record<string, unknown>): GrantMsg {
 
 export function sessionKeyGrantMsg(
   base: GrantBase,
-  key: { allowedMsgTypes: string[]; denom: string; spendLimit: string; maxExecCount: number; allowSelfRevoke: boolean },
+  key: {
+    allowedMsgTypes: string[];
+    denom: string;
+    spendLimit: string;
+    maxExecCount: number;
+    allowSelfRevoke: boolean;
+    /** Optional value budgets (chain v1.1.2), micro-units. "0" or absent
+     * means no cap beyond the chain's own ceiling. SPARK covers spark_reward
+     * reserved at initiative creation; DREAM covers staking and the DREAM a
+     * keeper locks for the key (creation fee, self-assign bond). */
+    budgets?: { maxSparkPerExec?: string; maxSparkTotal?: string; maxDreamPerExec?: string; maxDreamTotal?: string };
+  },
 ): GrantMsg {
+  const b = key.budgets ?? {};
+  const nz = (v?: string) => (v && v !== "0" ? { v } : null);
   return grant(base, {
     sessionKey: {
       allowedMsgTypes: key.allowSelfRevoke ? [...key.allowedMsgTypes, SessionMsgTypeUrls.RevokeGrant] : key.allowedMsgTypes,
@@ -56,6 +69,12 @@ export function sessionKeyGrantMsg(
       lastUsedAt: new Date(GO_ZERO_TIME_MS),
       maxExecCount: BigInt(key.maxExecCount),
       allowSelfRevoke: key.allowSelfRevoke,
+      // Left out when unset, so a key without budgets signs the same bytes
+      // as before the fields existed.
+      ...(nz(b.maxSparkPerExec) ? { maxSparkPerExec: b.maxSparkPerExec } : {}),
+      ...(nz(b.maxSparkTotal) ? { maxSparkTotal: b.maxSparkTotal } : {}),
+      ...(nz(b.maxDreamPerExec) ? { maxDreamPerExec: b.maxDreamPerExec } : {}),
+      ...(nz(b.maxDreamTotal) ? { maxDreamTotal: b.maxDreamTotal } : {}),
     },
   });
 }
