@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { getModuleParams } from "@/lib/api";
+import { paramsBeforeTally } from "@/lib/chainHistory";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import {
   displayValue,
@@ -22,16 +23,18 @@ import { withDreamDenom } from "@/hooks/useDreamDenom";
  * show the paths that differ, formatted with the same labels and units the
  * parameter-change form uses.
  *
- * The comparison is against live params, so once a proposal has executed its
- * changes read as already applied and the diff comes back empty. The caller
- * gets that stated rather than an empty box.
+ * That only holds while the proposal is open. Once it has concluded, the live
+ * params are the wrong baseline: a passed proposal's own change reads as "no
+ * difference", and everything later proposals and upgrades moved shows up as
+ * if this proposal had touched it. A concluded proposal is therefore diffed
+ * against the params the chain held just before the vote was tallied
+ * (lib/chainHistory), which is what it actually replaced. Where a passed
+ * proposal's value has since moved again, the row adds the current value.
  *
- * An executed proposal whose diff is not empty did not leave the chain as it
- * is now: a later proposal or a chain upgrade changed the module's params
- * (an upgrade that adds params makes them read as zero in every older
- * proposal). Those rows are then shown the other way round, as "the value
- * this proposal set, and what the chain holds now", so a passed proposal
- * never reads as a change still to come.
+ * Those earlier params come from the chain's own tally record, or for a
+ * proposal older than the record from the node's past state, which the node
+ * only keeps until it prunes it. When neither has them the component says so. It does not fall back to the live comparison, which would
+ * present later drift as this proposal's result.
  */
 
 interface ParamDiffRow {
@@ -42,6 +45,8 @@ interface ParamDiffRow {
   to: string;
   /** Set when the path has no FieldDef, so the row can show the raw path */
   unlabeled: boolean;
+  /** The chain's current value, set only where it differs from `to`. */
+  now?: string;
   /** For list params: the entries leaving and joining, shown instead of the
    * two whole lists. */
   list?: { removed: string[]; added: string[] };
@@ -66,12 +71,19 @@ function fetchParams(module: ModuleDef): Promise<Record<string, unknown>> {
 
 export default function ParamChangeDiff({
   msg,
-  applied = false,
+  concluded,
 }: {
   msg: { "@type": string; [key: string]: unknown };
-  /** The proposal has already executed, so an empty diff means "these values
-   * are live now" rather than "this proposal changes nothing". */
-  applied?: boolean;
+  /** Set once voting has ended. The diff is then taken against the params
+   * from just before the tally instead of the live ones. `messageIndex` is
+   * the position of `msg` in the proposal, and `passed` says whether the
+   * change was applied. */
+  concluded?: {
+    proposalId: string;
+    messageIndex: number;
+    votingEndTime: string;
+    passed: boolean;
+  };
 }) {
   const { config } = useChainConfig();
   const match = findModuleByTypeUrl(String(msg["@type"] || ""));
@@ -79,9 +91,40 @@ export default function ParamChangeDiff({
 
   const [current, setCurrent] = useState<Record<string, unknown> | null>(null);
   const [failed, setFailed] = useState(false);
+  // Params from just before the tally, for a concluded proposal. "gone" when
+  // the node no longer holds that state.
+  const [before, setBefore] = useState<Record<string, unknown> | "gone" | null>(null);
   const [showAll, setShowAll] = useState(false);
 
   const paramPath = match?.module.paramPath;
+  const votingEndTime = concluded?.votingEndTime;
+  const proposalId = concluded?.proposalId;
+  const messageIndex = concluded?.messageIndex;
+  const passed = concluded?.passed ?? false;
+  const typeUrl = String(msg["@type"] || "");
+
+  useEffect(() => {
+    if (!match || !votingEndTime || !proposalId || messageIndex === undefined) return;
+    let cancelled = false;
+    paramsBeforeTally({
+      proposalId,
+      messageIndex,
+      typeUrl,
+      paramPath: match.module.paramPath,
+      responseKey: match.module.responseKey,
+      votingEndTime,
+    })
+      .then((params) => {
+        if (!cancelled) setBefore(params);
+      })
+      .catch(() => {
+        if (!cancelled) setBefore("gone");
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paramPath, votingEndTime, proposalId, messageIndex, typeUrl]);
 
   useEffect(() => {
     if (!match) return;
@@ -104,36 +147,79 @@ export default function ParamChangeDiff({
   // one-line description is all we can say.
   if (!match || !proposed) return null;
 
-  const rows =
-    current && !failed
-      ? diffParams(match.module, current, proposed, config.displayDenom, config.dreamDisplayDenom)
-      : [];
+  const label = match.module.label;
+
+  // What the proposal is compared against: the live params while it is open,
+  // the params it replaced once it has concluded.
+  const baseline = concluded
+    ? before && before !== "gone"
+      ? before
+      : null
+    : current && !failed
+      ? current
+      : null;
+
+  const rows = baseline
+    ? diffParams(
+        match.module,
+        baseline,
+        proposed,
+        config.displayDenom,
+        config.dreamDisplayDenom,
+        // Only a change that was applied can have been overtaken since.
+        concluded && passed && !failed ? current : null
+      )
+    : [];
 
   const visible = showAll ? rows : rows.slice(0, 6);
 
   return (
     <div className="ml-3.5 mt-1 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2">
-      {!current && !failed && (
+      {!concluded && !current && !failed && (
         <div className="text-xs text-zinc-500">Loading current values...</div>
       )}
 
-      {failed && (
+      {!concluded && failed && (
         <div className="text-xs text-zinc-500">
-          {`Could not load the chain's current ${match.module.label} params to compare against.`}
+          {`Could not load the chain's current ${label} params to compare against.`}
         </div>
       )}
 
-      {current && !failed && rows.length === 0 && (
+      {!concluded && baseline && rows.length === 0 && (
         <div className="text-xs text-zinc-500">
-          {applied
-            ? `These values are the chain's current ${match.module.label} params.`
-            : `No differences from the chain's current ${match.module.label} params.`}
+          {`No differences from the chain's current ${label} params.`}
         </div>
       )}
 
-      {applied && rows.length > 0 && (
+      {concluded && before === null && (
+        <div className="text-xs text-zinc-500">
+          {passed
+            ? "Loading the values this proposal replaced..."
+            : "Loading the values from when the vote ended..."}
+        </div>
+      )}
+
+      {concluded && before === "gone" && (
+        <div className="text-xs text-zinc-500">
+          {passed
+            ? `The ${label} params from before this proposal executed are no longer available, so what it changed cannot be shown.`
+            : `The ${label} params from when this vote ended are no longer available, so what it would have changed cannot be shown.`}
+        </div>
+      )}
+
+      {concluded && baseline && rows.length === 0 && (
+        <div className="text-xs text-zinc-500">
+          {passed
+            ? `This proposal left every ${label} param at the value it already had.`
+            : `This proposal would not have changed any ${label} param.`}
+        </div>
+      )}
+
+      {concluded && rows.length > 0 && (
         <div className="mb-1.5 text-xs text-zinc-500">
-          {`This proposal has already executed. ${rows.length === 1 ? "One param has" : `${rows.length} params have`} changed since, by a later proposal or a chain upgrade. Each row shows the value in this proposal, then the chain's current value.`}
+          {passed
+            ? "Changed when this proposal executed."
+            : "Not applied. This is what the proposal would have changed when the vote ended."}
         </div>
       )}
 
@@ -152,47 +238,45 @@ export default function ParamChangeDiff({
               </span>
               {row.list ? (
                 <span className="flex flex-col items-end gap-0.5 text-xs">
-                  {/* Applied: the delta runs from this proposal to the chain
-                      now, so what the live list lacks was removed since and
-                      what it has beyond the proposal was added since. */}
-                  {(applied ? row.list.added : row.list.removed).length > 0 && (
+                  {row.list.removed.length > 0 && (
                     <span className="text-zinc-500">
-                      {applied ? "Removed since" : "Removed"}:{" "}
+                      Removed:{" "}
                       <span className="line-through decoration-zinc-700">
-                        {(applied ? row.list.added : row.list.removed).join(", ")}
+                        {row.list.removed.join(", ")}
                       </span>
                     </span>
                   )}
-                  {(applied ? row.list.removed : row.list.added).length > 0 && (
+                  {row.list.added.length > 0 && (
                     <span className="text-zinc-500">
-                      {applied ? "Added since" : "Added"}:{" "}
+                      Added:{" "}
                       <span className="font-medium text-white">
-                        {(applied ? row.list.removed : row.list.added).join(", ")}
+                        {row.list.added.join(", ")}
                       </span>
                     </span>
                   )}
                   {row.list.removed.length === 0 && row.list.added.length === 0 && (
                     <span className="text-zinc-500">Reordered</span>
                   )}
+                  {row.now !== undefined && (
+                    <span className="text-zinc-500">Changed again since</span>
+                  )}
                 </span>
               ) : (
-                applied ? (
-                  <span className="flex items-baseline gap-1.5 text-xs">
-                    <span className="text-zinc-500">{row.to}</span>
-                    <span className="text-zinc-600">&rarr;</span>
-                    <span className="text-zinc-300">
-                      {row.from} <span className="text-zinc-500">now</span>
-                    </span>
+                <span className="flex flex-wrap items-baseline justify-end gap-x-1.5 text-xs">
+                  <span className="text-zinc-500 line-through decoration-zinc-700">
+                    {row.from}
                   </span>
-                ) : (
-                  <span className="flex items-baseline gap-1.5 text-xs">
-                    <span className="text-zinc-500 line-through decoration-zinc-700">
-                      {row.from}
+                  <span className="text-zinc-600">&rarr;</span>
+                  <span className="font-medium text-white">{row.to}</span>
+                  {row.now !== undefined && (
+                    <span
+                      className="text-zinc-500"
+                      title="A later proposal or chain upgrade changed this param again"
+                    >
+                      ({row.now} now)
                     </span>
-                    <span className="text-zinc-600">&rarr;</span>
-                    <span className="font-medium text-white">{row.to}</span>
-                  </span>
-                )
+                  )}
+                </span>
               )}
             </li>
           ))}
@@ -205,7 +289,7 @@ export default function ParamChangeDiff({
           onClick={() => setShowAll(true)}
           className="mt-1 text-xs text-indigo-400 hover:text-indigo-300"
         >
-          {applied ? `Show all ${rows.length}` : `Show all ${rows.length} changes`}
+          {`Show all ${rows.length} changes`}
         </button>
       )}
     </div>
@@ -214,15 +298,18 @@ export default function ParamChangeDiff({
 
 // ── Diffing ─────────────────────────────────────────────────────────
 
-/** Compare the proposed params against the live ones, leaf by leaf. Arrays
+/** Compare the proposed params against a baseline, leaf by leaf. Arrays
  * (coin lists, string lists) count as leaves: a per-element diff would say
- * less than showing the whole value before and after. */
+ * less than showing the whole value before and after. `live`, when given, is
+ * what the chain holds now, and marks the rows whose new value has since been
+ * replaced. */
 function diffParams(
   module: ModuleDef,
   current: Record<string, unknown>,
   proposed: Record<string, unknown>,
   displayDenom: string,
-  dreamDenom: string
+  dreamDenom: string,
+  live: Record<string, unknown> | null = null
 ): ParamDiffRow[] {
   const paths = new Set<string>();
   collectLeafPaths(current, "", paths);
@@ -235,7 +322,9 @@ function diffParams(
     if (sameValue(a, b)) continue;
 
     const field = findFieldByApiKey(module, path);
+    const c = live ? getByPath(live, path) : b;
     rows.push({
+      now: sameValue(b, c) ? undefined : formatParam(field, c, displayDenom, dreamDenom),
       path,
       label: field ? withDreamDenom(field.label, dreamDenom) : humanizePath(path),
       unlabeled: !field,

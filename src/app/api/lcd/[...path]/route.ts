@@ -15,6 +15,8 @@ const LCD_ENDPOINT =
 // connection but never answers must not hold a proxy request open forever.
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
+const HEIGHT_HEADER = "x-cosmos-block-height";
+
 // The proxy answers JSON or nothing. When the node is down, the thing in front
 // of it (Cloudflare, a load balancer, Next's own error page) replies with an
 // HTML document; forwarding that under a JSON content type is what used to put
@@ -72,10 +74,17 @@ export async function GET(
   const qs = request.nextUrl.searchParams.toString();
   const url = qs ? `${upstream}?${qs}` : upstream;
 
+  // A read of past state (lib/chainHistory): the node answers from the block
+  // height in this header. The LCD's own CORS policy refuses the header from a
+  // browser, so this proxy is the only way a page can ask.
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const height = request.headers.get(HEIGHT_HEADER);
+  if (height && /^[1-9]\d{0,18}$/.test(height)) headers[HEIGHT_HEADER] = height;
+
   let res: Response;
   try {
     res = await fetch(url, {
-      headers: { Accept: "application/json" },
+      headers,
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });

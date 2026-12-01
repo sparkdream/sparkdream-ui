@@ -40,6 +40,8 @@ import type {
   ListGovVotesResponse,
   GetGovTallyResponse,
   GetGovParamsResponse,
+  GetGovTallyRecordResponse,
+  GovTallyRecord,
   ListGovDepositsResponse,
 } from "@/types/gov";
 import type {
@@ -352,9 +354,13 @@ async function failure(res: Response, path: string): Promise<ApiError> {
   return new ApiError(res.status, path, `LCD request failed with ${res.status}`, detail);
 }
 
-async function get<T>(path: string, params?: URLSearchParams): Promise<T> {
+async function get<T>(
+  path: string,
+  params?: URLSearchParams,
+  atHeight?: number
+): Promise<T> {
   try {
-    const value = await fetchJson<T>(path, params);
+    const value = await fetchJson<T>(path, params, atHeight);
     // The node answered, so it is up whatever else is failing.
     reportChainReachable();
     return value;
@@ -370,8 +376,26 @@ async function get<T>(path: string, params?: URLSearchParams): Promise<T> {
 // own file (lib/artifactApi.ts).
 export { get as lcdGet, paginationParams };
 
-async function fetchJson<T>(path: string, params?: URLSearchParams): Promise<T> {
+/**
+ * Read an LCD path as the chain held it once block `height` was committed.
+ * The node only answers for heights it has not pruned, so callers must treat
+ * a rejection as "that state is gone", not as an outage. Never cached here:
+ * past state is immutable, so the callers in lib/chainHistory cache it.
+ */
+export function lcdGetAtHeight<T>(path: string, height: number): Promise<T> {
+  return get<T>(path, undefined, height);
+}
+
+async function fetchJson<T>(
+  path: string,
+  params?: URLSearchParams,
+  atHeight?: number
+): Promise<T> {
   const qs = params?.toString() || null;
+  // A snapshot records one moment, so it has no past state to answer from.
+  if (archiveSource && atHeight !== undefined) {
+    throw new ArchiveMissingEndpoint(path, qs);
+  }
   if (archiveSource) {
     const res = await archiveSource.fetch(path, qs);
     if (!res.ok) throw new ArchiveMissingEndpoint(path, qs);
@@ -384,7 +408,14 @@ async function fetchJson<T>(path: string, params?: URLSearchParams): Promise<T> 
   try {
     // no-store keeps Next's server-side data cache from holding a response;
     // lib/queryCache.ts does the client-side caching.
-    res = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    res = await fetch(url, {
+      signal: controller.signal,
+      cache: "no-store",
+      headers:
+        atHeight !== undefined
+          ? { "x-cosmos-block-height": String(atHeight) }
+          : undefined,
+    });
   } catch (err) {
     if (controller.signal.aborted) {
       throw new ApiError(0, path, `LCD request timed out after ${REQUEST_TIMEOUT_MS}ms`);
@@ -1114,6 +1145,25 @@ export async function getGovProposalVotes(
     `/cosmos/gov/v1/proposals/${proposalId}/votes`,
     paginationParams(pagination)
   );
+}
+
+// The chain's own record of what a concluded gov proposal was measured
+// against (bonded stake, thresholds, replaced params). null when there is
+// none: the proposal was tallied before the chain kept records, or the node
+// runs a version without the query. Any other failure rejects, so an outage
+// is not mistaken for "no record".
+export async function getGovTallyRecord(
+  proposalId: string
+): Promise<GovTallyRecord | null> {
+  try {
+    const res = await get<GetGovTallyRecordResponse>(
+      `/sparkdream/commons/v1/gov_tally_record/${proposalId}`
+    );
+    return res.record ?? null;
+  } catch (err) {
+    if (isMissingEndpoint(err)) return null;
+    throw err;
+  }
 }
 
 // Get tally for a gov proposal

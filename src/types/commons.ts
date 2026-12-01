@@ -71,6 +71,33 @@ export interface Proposal {
   voter_root?: string;
   ballot_member_count?: string;
   ballot_member_weight?: string;
+  /** The vote as counted when voting closed. Absent while voting is open
+   * and on proposals that closed before the chain kept results. */
+  result?: ProposalResult | null;
+}
+
+/**
+ * A group proposal's vote, frozen by the chain when the proposal left
+ * SUBMITTED (sparkdream.commons.v1.ProposalResult). The group's members and
+ * weights move afterwards, so this is the only faithful record of the vote.
+ */
+export interface ProposalResult {
+  /** Weight counted per option. A recused member's vote is not in it. */
+  tally: {
+    yes_weight: string;
+    no_weight: string;
+    abstain_weight: string;
+    no_with_veto_weight: string;
+  };
+  /** Weight of the members entitled to vote. May be empty. */
+  body_weight: string;
+  /** "percentage" (threshold is a share of body_weight) or "threshold". */
+  policy_type: string;
+  threshold: string;
+  /** Also needed more than half of body_weight (membership changes). */
+  strict_majority?: boolean;
+  /** Block time voting closed, unix seconds. */
+  decided_at: string;
 }
 
 export interface Vote {

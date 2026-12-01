@@ -16,6 +16,7 @@ import ProposalForceMoves from "./ProposalForceMoves";
 import ProposalProjectApproval from "./ProposalProjectApproval";
 import { useDisplayName } from "@/hooks/useDisplayName";
 import { canSpendTreasury } from "@/lib/commons";
+import { describeResult } from "@/lib/commonsResult";
 import NewCommunityProposal, { type ProposalType } from "./NewCommunityProposal";
 import { CouncilTreasuryBanner } from "./CouncilTreasury";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
@@ -529,6 +530,20 @@ function CommonsProposalCard({
             abstain={parseFloat(detail.tally.abstain_weight || "0")}
             veto={parseFloat(detail.tally.no_with_veto_weight || "0")}
           />
+
+          {/* Once voting has closed the chain reports the vote as it was
+              counted (proposal.result). A proposal closed before the chain
+              kept results is recounted against the group as it is today,
+              which the note says rather than passing it off as the result. */}
+          {!isVoting && (
+            <p className="mt-1 text-[10px] text-zinc-500">
+              {proposal.result
+                ? describeResult(proposal.result)
+                : proposal.secret_ballot
+                  ? null
+                  : "This tally is recounted with the group's current members, so it can differ from the vote that decided the proposal."}
+            </p>
+          )}
 
           {proposal.secret_ballot ? (
             <p className="mt-2 text-xs text-zinc-400">

@@ -128,3 +128,36 @@ export interface GetGovTallyResponse {
 export interface GetGovParamsResponse {
   params: GovParams;
 }
+
+/**
+ * What an x/gov proposal was measured against when its voting period ended
+ * (sparkdream.commons.v1.GovTallyRecord). The chain writes one per proposal
+ * from the upgrade that introduced it; x/gov itself keeps none of this.
+ */
+export interface GovTallyRecord {
+  proposal_id: string;
+  /** Block the proposal was tallied in. */
+  height: string;
+  /** Total bonded stake at the tally, the stake quorum is a share of. */
+  bonded_tokens: string;
+  quorum: string;
+  /** The expedited threshold for an expedited proposal. */
+  threshold: string;
+  veto_threshold: string;
+  replaced_params?: GovReplacedParams[];
+}
+
+/**
+ * The params one parameter update replaced, as a message of the same type
+ * as the update (so `previous.params` compares field by field with the
+ * proposal's own message).
+ */
+export interface GovReplacedParams {
+  /** Position of the update in the proposal's messages. Omitted when 0. */
+  message_index?: number;
+  previous: { "@type": string; params?: Record<string, unknown>; [key: string]: unknown };
+}
+
+export interface GetGovTallyRecordResponse {
+  record: GovTallyRecord;
+}

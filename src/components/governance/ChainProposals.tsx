@@ -25,6 +25,7 @@ import {
   listDelegationsByDelegator,
 } from "@/lib/api";
 import { computeVotePower, evaluateTally, pct } from "@/lib/govTally";
+import { tallyBasis, type TallyBasis } from "@/lib/chainHistory";
 import { GovMsgTypeUrls } from "@/lib/tx";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
@@ -325,10 +326,15 @@ type GovMsg = { "@type": string; [key: string]: unknown };
 function decodeGovMessages(
   msgs: GovMsg[],
   displayDenom: string
-): { line: string; msg: GovMsg }[] {
+): { line: string; msg: GovMsg; index: number }[] {
   if (!msgs?.length) return [];
   return msgs
-    .map((msg) => ({ line: describeGovMessage(msg, displayDenom), msg }))
+    .map((msg, index) => ({
+      line: describeGovMessage(msg, displayDenom),
+      msg,
+      // Position in the proposal, which survives the filter below.
+      index,
+    }))
     .filter((entry) => entry.line);
 }
 
@@ -398,11 +404,13 @@ function describeGovMessage(m: GovMsg, displayDenom: string): string {
  * Yes is drawn first for that reason: its right edge has to start from zero
  * for the comparison to hold.
  *
- * A concluded proposal keeps both marks, but its quorum reading is against
- * stake bonded *now* rather than the set the chain measured at voting end,
- * which the legend line says outright. Where that present-day set is smaller
- * than the votes cast the reading would be nonsense, so the bar falls back to
- * scaling by votes cast and drops the quorum tick.
+ * A concluded proposal is never measured against today's stake or params:
+ * the bonded set keeps moving after the vote, so an old unanimous result would
+ * read as a shrinking turnout. The caller passes the stake and tallying params
+ * from when voting ended (`concluded`, read by lib/chainHistory from the
+ * chain's tally record or, for older proposals, the node's past state). When
+ * neither has them, the bar scales by votes cast and drops the quorum
+ * mark, and the legend says the turnout is not available.
  */
 function GovTallyBar({
   tally,
@@ -411,6 +419,7 @@ function GovTallyBar({
   displayDenom,
   denom,
   isVoting,
+  concluded,
 }: {
   tally: GovTallyResult;
   tallyParams: GovParams | null;
@@ -418,8 +427,17 @@ function GovTallyBar({
   displayDenom: string;
   denom: string;
   isVoting: boolean;
+  /** Set once voting has ended: what the votes were measured against at that
+   * point, "gone" when the node has pruned it, null while it loads. */
+  concluded?: TallyBasis | "gone" | null;
 }) {
-  const o = evaluateTally(tally, tallyParams, bondedTokens);
+  const basis = concluded && concluded !== "gone" ? concluded : null;
+  const isConcluded = concluded !== undefined;
+  const o = isConcluded
+    ? // Without the historic params the threshold mark is today's, which is
+      // only wrong if the threshold itself was changed since.
+      evaluateTally(tally, basis?.params ?? tallyParams, basis?.bondedTokens ?? null)
+    : evaluateTally(tally, tallyParams, bondedTokens);
 
   const fmt = (amt: bigint) =>
     denom.startsWith("u")
@@ -428,9 +446,9 @@ function GovTallyBar({
         })} ${displayDenom}`
       : `${Number(amt).toLocaleString()}`;
 
-  // Scale to bonded stake, which is what quorum is a share of. Falling below
-  // the votes already cast means the bonded set has shrunk since the vote, so
-  // there is nothing coherent left to measure quorum against.
+  // Scale to bonded stake, which is what quorum is a share of. With no bonded
+  // figure (lookup failed, or a concluded vote whose stake the node no longer
+  // holds) there is nothing to measure quorum against, so scale by votes cast.
   const againstBonded = o.bonded >= o.cast && o.bonded > BigInt(0);
   const scale = againstBonded ? o.bonded : o.cast;
 
@@ -513,11 +531,6 @@ function GovTallyBar({
                   ? "text-zinc-400"
                   : "text-yellow-400"
             }
-            title={
-              isVoting
-                ? undefined
-                : "Measured against stake bonded now. The chain measured it against the set bonded when voting ended, which it does not keep."
-            }
           >
             <span className="sd-tick-quorum mr-1.5 inline-block h-3.5 w-[3px] rounded-full align-middle" />
             {isVoting ? (
@@ -529,10 +542,16 @@ function GovTallyBar({
               </>
             ) : (
               <>
-                Quorum {quorumPos.toFixed(1)}%. Turnout was{" "}
-                {turnout.toFixed(0)}% of the stake bonded today.
+                Quorum {quorumPos.toFixed(1)}% of {fmt(o.bonded)} bonded when
+                voting ended. Turnout was {turnout.toFixed(0)}%.
               </>
             )}
+          </div>
+        )}
+        {concluded === "gone" && (
+          <div className="text-zinc-500">
+            Turnout and quorum are not shown. The stake that was bonded when
+            voting ended is no longer available.
           </div>
         )}
         <div
@@ -731,10 +750,25 @@ function GovProposalCard({
     setDepositAmount((cur) => (cur === "" ? missingDisplay : cur));
   }, [missingDisplay]);
 
+  const isDeposit = proposal.status === GovProposalStatus.DEPOSIT_PERIOD;
+  const isVoting = proposal.status === GovProposalStatus.VOTING_PERIOD;
+  // Voting has ended, whatever the outcome. From here on the proposal is a
+  // record of a past moment and must not be measured against today's chain.
+  const isConcluded = !isDeposit && !isVoting;
+
+  // What a concluded vote was measured against, read from past chain state
+  // the first time the card is opened.
+  const [basis, setBasis] = useState<TallyBasis | "gone" | null>(null);
+
   const loadDetail = async () => {
     if (tally) {
       setExpanded(!expanded);
       return;
+    }
+    if (isConcluded && basis === null) {
+      tallyBasis(proposal.id, proposal.voting_end_time)
+        .then(setBasis)
+        .catch(() => setBasis("gone"));
     }
     try {
       const [tallyRes, votesRes] = await Promise.all([
@@ -785,9 +819,6 @@ function GovProposalCard({
       // Leave the rows without power rather than guessing.
     }
   };
-
-  const isDeposit = proposal.status === GovProposalStatus.DEPOSIT_PERIOD;
-  const isVoting = proposal.status === GovProposalStatus.VOTING_PERIOD;
 
   const typeLabel = describeProposalMessages(proposal.messages, dreamDenom);
   const decodedMsgs = decodeGovMessages(proposal.messages, displayDenom);
@@ -844,15 +875,24 @@ function GovProposalCard({
           which parameter the proposal actually moves. */}
       {decodedMsgs.length > 0 && (
         <div className="mb-2 space-y-1">
-          {decodedMsgs.map(({ line, msg }, i) => (
-            <div key={i}>
+          {decodedMsgs.map(({ line, msg, index }) => (
+            <div key={index}>
               <div className="flex items-start gap-1.5 text-xs text-zinc-400">
                 <span className="mt-0.5 text-indigo-400/60">&#9656;</span>
                 {line}
               </div>
               <ParamChangeDiff
                 msg={msg}
-                applied={proposal.status === GovProposalStatus.PASSED}
+                concluded={
+                  isConcluded
+                    ? {
+                        proposalId: proposal.id,
+                        messageIndex: index,
+                        votingEndTime: proposal.voting_end_time,
+                        passed: proposal.status === GovProposalStatus.PASSED,
+                      }
+                    : undefined
+                }
               />
             </div>
           ))}
@@ -892,6 +932,7 @@ function GovProposalCard({
               displayDenom={displayDenom}
               denom={denom}
               isVoting={isVoting}
+              concluded={isConcluded ? basis : undefined}
             />
           )}
 
