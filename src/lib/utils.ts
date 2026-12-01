@@ -95,6 +95,18 @@ export function parseSparkToUspark(input: string): string | null {
 // DREAM amounts convert to udream identically.
 export const parseDreamToUdream = parseSparkToUspark;
 
+// The inverse of parseSparkToUspark for pre-filling an input: a micro-denom
+// integer string as a plain decimal ("2500000000" -> "2500", "1500000" ->
+// "1.5"), with no locale grouping so it parses back unchanged. Invalid input
+// gives "".
+export function microToPlainAmount(micro: string | undefined): string {
+  if (!micro || !/^\d+$/.test(micro)) return "";
+  const n = BigInt(micro);
+  const divisor = BigInt(1_000_000);
+  const frac = (n % divisor).toString().padStart(6, "0").replace(/0+$/, "");
+  return frac ? `${n / divisor}.${frac}` : `${n / divisor}`;
+}
+
 // Floor a legacy `sdk.DecCoin` amount string (e.g. "1.234567890000000000")
 // to its integer base-denom part. The x/distribution withdraw handler does
 // the same flooring on-chain, so this is what users actually receive.

@@ -35,6 +35,11 @@ import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
 import { useMyAliases } from "@/hooks/useMyAliases";
+// project.council must name a council, never a committee: x/rep resolves the
+// reviewing and approving Operations Committee from it, so a committee or
+// board name leaves the project with no review interim and takes the
+// council's own authority over it away.
+import { PROJECT_COUNCILS, councilLabel, projectApproverGroups } from "@/lib/projectCouncil";
 
 // Chain defaults (x/rep params) — used as fallbacks if the params query
 // hasn't completed when the form renders.
@@ -52,6 +57,11 @@ const TRUST_LEVEL_BY_INDEX = [
   TrustLevel.TRUSTED,
   TrustLevel.CORE,
 ] as const;
+
+// Statuses the list hides by default: a cancelled project was withdrawn or
+// stopped, and an expired one was never approved. Completed projects stay
+// visible as the record of finished work.
+const HIDDEN_PROJECT_STATUSES = new Set<string>([ProjectStatus.CANCELLED, ProjectStatus.EXPIRED]);
 
 function statusColor(status: string): string {
   switch (status) {
@@ -143,7 +153,7 @@ export default function ProjectList() {
   const isMember = useIsRepMember(address);
   const canPropose = isMember === true;
   const [projects, setProjects] = useState<RepProject[]>([]);
-  const [councils, setCouncils] = useState<Group[]>([]);
+  const [councilGroups, setCouncilGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextKey, setNextKey] = useState<string | null>(null);
@@ -166,6 +176,7 @@ export default function ProjectList() {
   // showing the empty filtered list.
   const effectiveScope: Scope = address ? scope : "all";
   const [searchQuery, setSearchQuery] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   useSearchShortcut(searchRef);
 
@@ -178,6 +189,12 @@ export default function ProjectList() {
   const canCreateTags = useCanCreateTags(address);
   const [formCategory, setFormCategory] = useState<string>(ProjectCategory.INFRASTRUCTURE);
   const [formCouncil, setFormCouncil] = useState("");
+  // Councils offered in the form: the three councils whose group exists on
+  // this chain. Committees and the Supervisory Board are never offered.
+  const availableCouncils = useMemo(
+    () => PROJECT_COUNCILS.filter((c) => councilGroups.some((g) => g.index === c.group)),
+    [councilGroups],
+  );
   const [formBudget, setFormBudget] = useState("");
   const [formSpark, setFormSpark] = useState("");
 
@@ -268,11 +285,9 @@ export default function ProjectList() {
       ]);
       setProjects(projectsRes.items);
       setNextKey(projectsRes.pageKey);
-      const groups = groupsRes.group || [];
-      setCouncils(groups);
-      if (groups.length > 0) {
-        setFormCouncil((prev) => prev || groups[0].index);
-      }
+      // No default pick: defaulting to the first group sent proposals to the
+      // Commons Council by accident.
+      setCouncilGroups(groupsRes.group || []);
     } catch (err) {
       if (isMissingEndpoint(err)) {
         setProjects([]);
@@ -330,6 +345,10 @@ export default function ProjectList() {
         return;
       }
       council = formCouncil.trim();
+      if (!availableCouncils.some((c) => c.key === council)) {
+        setCreateError("Pick the council that should review and fund this project.");
+        return;
+      }
     }
 
     try {
@@ -388,22 +407,38 @@ export default function ProjectList() {
     return address ? projects.filter((p) => isMine(p.creator)) : [];
   }, [projects, effectiveScope, address, isMine]);
 
+  // Cancelled and expired projects never ran (or stopped), so they are hidden
+  // until asked for. A deep-linked project (?project=<id>) always shows, so a
+  // link from one of its initiatives never lands on nothing.
+  const hiddenCount = useMemo(
+    () => scopedProjects.filter((p) => HIDDEN_PROJECT_STATUSES.has(p.status) && p.id !== urlProject).length,
+    [scopedProjects, urlProject],
+  );
+  const visibleProjects = useMemo(
+    () =>
+      showHidden
+        ? scopedProjects
+        : scopedProjects.filter((p) => !HIDDEN_PROJECT_STATUSES.has(p.status) || p.id === urlProject),
+    [scopedProjects, showHidden, urlProject],
+  );
+
   const searchedProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return scopedProjects;
+    if (!q) return visibleProjects;
     const bare = q.replace(/^#/, "");
-    return scopedProjects.filter((p) => {
+    return visibleProjects.filter((p) => {
       if (p.name?.toLowerCase().includes(q)) return true;
       if (p.description?.toLowerCase().includes(q)) return true;
       if (p.id === bare) return true;
       if ((p.tags || []).some((t) => t.toLowerCase().includes(q))) return true;
       if (p.creator?.toLowerCase().includes(q)) return true;
       if (p.council?.toLowerCase().includes(q)) return true;
+      if (p.council && councilLabel(p.council).toLowerCase().includes(q)) return true;
       const cat = (PROJECT_CATEGORY_LABELS[p.category] || p.category || "").toLowerCase();
       const status = (PROJECT_STATUS_LABELS[p.status] || p.status || "").toLowerCase();
       return cat.includes(q) || status.includes(q);
     });
-  }, [scopedProjects, searchQuery]);
+  }, [visibleProjects, searchQuery]);
 
   // Rail widget: projects ranked by allocation progress — how much of the
   // approved budget has been allocated to work (allocated_budget /
@@ -413,6 +448,8 @@ export default function ProjectList() {
   const trendingProjects = useMemo(
     () =>
       scopedProjects
+        // A cancelled or expired project is not "trending", whatever its ratio.
+        .filter((p) => !HIDDEN_PROJECT_STATUSES.has(p.status))
         .map((p) => {
           const approved = parseFloat(p.approved_budget || "0");
           const allocated = parseFloat(p.allocated_budget || "0");
@@ -546,9 +583,10 @@ export default function ProjectList() {
               <span className="font-medium text-amber-200">
                 {largeProjectThresholdDream} {dream}
               </span>{" "}
-              can be approved by an individual operations-committee member of
-              the picked council; larger budgets require a passed council or
-              committee proposal.
+              can be approved by an individual member of the picked
+              council&apos;s Operations Committee (never by you, on your own
+              project); larger budgets, and any SPARK, require a passed council
+              or Operations Committee proposal.
             </div>
           )}
 
@@ -594,11 +632,13 @@ export default function ProjectList() {
                   onChange={(e) => setFormCouncil(e.target.value)}
                   className="sd-select w-full"
                 >
-                  {councils.length === 0 && (
-                    <option value="">No councils available</option>
-                  )}
-                  {councils.map((g) => (
-                    <option key={g.index} value={g.index}>{g.index}</option>
+                  <option value="">
+                    {availableCouncils.length === 0 ? "No councils available" : "Pick a council..."}
+                  </option>
+                  {availableCouncils.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.group} (reviewed by the {c.committee})
+                    </option>
                   ))}
                 </select>
                 <div className="grid grid-cols-2 gap-3">
@@ -697,13 +737,32 @@ export default function ProjectList() {
         </div>
       )}
 
+      {/* Only worth a control once there's something to reveal. */}
+      {(hiddenCount > 0 || showHidden) && (
+        <div className="mb-3 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowHidden((v) => !v)}
+            className="text-xs text-zinc-500 underline transition-colors hover:text-zinc-300"
+          >
+            {showHidden
+              ? "Hide cancelled and expired projects"
+              : `Show ${hiddenCount} cancelled or expired project${hiddenCount === 1 ? "" : "s"}`}
+          </button>
+        </div>
+      )}
+
       {searchedProjects.length === 0 ? (
         <div className="rounded-xl sd-hull-tile p-12 text-center">
           <p className="text-zinc-400">
             {searchQuery.trim()
               ? `No projects match "${searchQuery.trim()}"`
               : effectiveScope === "authored"
-              ? "No projects authored by you"
+              ? hiddenCount > 0 && !showHidden
+                ? "No active projects authored by you"
+                : "No projects authored by you"
+              : hiddenCount > 0 && !showHidden
+              ? "No active projects"
               : "No projects yet"}
           </p>
           {searchQuery.trim() && (
@@ -756,7 +815,7 @@ export default function ProjectList() {
                   </div>
                   <div className="mt-0.5 flex items-center gap-3 text-xs text-zinc-500">
                     <span>{PROJECT_CATEGORY_LABELS[p.category] || p.category}</span>
-                    {p.council && <span>Council: {p.council}</span>}
+                    {p.council && <span>Council: {councilLabel(p.council)}</span>}
                     {p.status === ProjectStatus.PROPOSED && p.requested_budget && p.requested_budget !== "0" ? (
                       <span>
                         Requested: {formatDream(p.requested_budget)} {dream}
@@ -833,6 +892,24 @@ export default function ProjectList() {
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {p.tags.map((tag) => (
                         <span key={tag} className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">{tag}</span>
+                      ))}
+                    </div>
+                  )}
+                  {/* A PROPOSED budget-backed project waits for an approval
+                      proposal from its council or that council's Operations
+                      Committee. The governance form decides whether the
+                      viewer may propose there (member, or anonymously). */}
+                  {p.status === ProjectStatus.PROPOSED && !p.permissionless && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-zinc-500">Awaiting approval:</span>
+                      {[...projectApproverGroups(p.council)].reverse().map((groupName) => (
+                        <Link
+                          key={groupName}
+                          href={`/governance?group=${encodeURIComponent(groupName)}&view=community-proposals&action=approve-project&project_id=${p.id}`}
+                          className="rounded-md border border-indigo-500/40 bg-indigo-600/10 px-2 py-1 text-indigo-300 hover:bg-indigo-600/20"
+                        >
+                          Propose approval in the {groupName}
+                        </Link>
                       ))}
                     </div>
                   )}

@@ -127,6 +127,22 @@ test("amino-signed transactions carry the messages the app built", async () => {
       }],
     },
     {
+      // The governance form's "Approve project budget" proposal: the approval
+      // is the only message (x/commons checkProjectApprovalProposal).
+      label: "council proposal approving a project budget with SPARK",
+      msgs: [{
+        typeUrl: "/sparkdream.commons.v1.MsgSubmitProposal",
+        value: {
+          proposer: me, policyAddress: policy, metadata: "Approve project #5",
+          messages: [
+            pack("/sparkdream.rep.v1.MsgApproveProjectBudget", {
+              approver: policy, projectId: BigInt(5), approvedBudget: "10000000000", approvedSpark: "2500000000",
+            }),
+          ],
+        },
+      }],
+    },
+    {
       label: "vault propose and approve",
       msgs: [
         {

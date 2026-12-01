@@ -12,7 +12,9 @@ import { formatPeriod, int, isLive } from "@/lib/grants";
 import type { Grant } from "@/types/session";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
-import { parseSparkToUspark, truncateAddress } from "@/lib/utils";
+import { microToPlainAmount, parseDreamToUdream, parseSparkToUspark, truncateAddress } from "@/lib/utils";
+import { approvalProblem, councilLabel, projectApproverGroups } from "@/lib/projectCouncil";
+import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { canSpendTreasury } from "@/lib/commons";
 import NumberInput from "@/components/NumberInput";
 import AnonymousToggle from "@/components/AnonymousToggle";
@@ -43,6 +45,7 @@ export type ProposalType =
   | "force-migration"
   | "cancel-migration"
   | "complete-project"
+  | "approve-project"
   | "resolve-curation"
   | "sponsor-initiative"
   | StorageProposalKind;
@@ -60,6 +63,7 @@ const PROPOSAL_TYPES: { value: ProposalType; label: string; description: string 
   { value: "unhide-post", label: "Unhide Swarm post", description: "Council override of a sentinel hide past the self-correct window" },
   { value: "force-migration", label: "Move memberships", description: "Move one or more members who lost their key, with no recovery code, to new addresses" },
   { value: "cancel-migration", label: "Cancel a membership move", description: "Stop a pending key change or committee move" },
+  { value: "approve-project", label: "Approve project budget", description: "Activate a proposed project with its DREAM budget and SPARK from this body's treasury" },
   { value: "complete-project", label: "Complete project", description: "Record an active project as completed and settle its stakes" },
   { value: "resolve-curation", label: "Resolve curation challenge", description: "Decide a challenge against a curator's collection review" },
   { value: "sponsor-initiative", label: "Sponsor initiative", description: "Escrow treasury SPARK for an initiative's assignee, paid if the work completes" },
@@ -89,6 +93,8 @@ const REQUIRED_MESSAGES: Record<ProposalType, string[]> = {
   "cancel-migration": [RepIdentityMsgTypeUrls.CancelMigration],
   // Operations Committees (and gov) hold these.
   "complete-project": [RepMsgTypeUrls.CompleteProject],
+  // The three councils and their Operations Committees hold this.
+  "approve-project": [RepMsgTypeUrls.ApproveProjectBudget],
   "resolve-curation": [CollectMsgTypeUrls.ResolveCurationChallenge],
   // Councils and committees hold this (chain v1.1.2 SPARK pay).
   "sponsor-initiative": [RepMsgTypeUrls.SponsorInitiative],
@@ -111,6 +117,8 @@ interface NewCommunityProposalProps {
   initialPostId?: string;
   /** Pre-fill the sponsor-initiative form (deep link from an initiative). */
   initialInitiativeId?: string;
+  /** Pre-fill the approve-project form (deep link from a proposed project). */
+  initialProjectId?: string;
   /** The proposer isn't on this council: the proposal can only be submitted
    *  anonymously, which x/commons accepts from any member. */
   anonymousOnly?: boolean;
@@ -124,6 +132,7 @@ export default function NewCommunityProposal({
   initialType,
   initialPostId,
   initialInitiativeId,
+  initialProjectId,
   anonymousOnly = false,
 }: NewCommunityProposalProps) {
   const { address, signAndBroadcast } = useWallet();
@@ -135,6 +144,7 @@ export default function NewCommunityProposal({
   const [secretBallot, setSecretBallot] = useState(false);
   const { submit: submitAnonymously, phase: anonPhase, shield } = useAnonymousSubmit();
   const { config } = useChainConfig();
+  const dream = useDreamDenom();
   const canSpend = canSpendTreasury(group);
   // Reject a deep-linked initialType="treasury-spend" for non-spending groups
   // — otherwise the picker would hide the option but the spend form would
@@ -353,6 +363,62 @@ export default function NewCommunityProposal({
       .catch(() => { /* leave the list empty */ });
     return () => { cancelled = true; };
   }, [type]);
+
+  // Proposed budget-backed projects this body may approve: the project's
+  // council or that council's Operations Committee (x/rep ApproveProject).
+  // Amounts are typed in whole DREAM/SPARK and pre-filled with the request,
+  // which bounds the approval.
+  const [approvableProjects, setApprovableProjects] = useState<RepProject[] | null>(null);
+  const [approvePick, setApproveProjectId] = useState(initialProjectId ?? "");
+  // Edits the proposer typed, tied to the project they were typed for, so a
+  // different pick starts again from its own request. Derived rather than
+  // reset in an effect.
+  const [approveEdits, setApproveEdits] = useState<{ projectId: string; budget?: string; spark?: string }>({ projectId: "" });
+  useEffect(() => {
+    if (type !== "approve-project") return;
+    let cancelled = false;
+    listRepProjects({ limit: "200" })
+      .then((res) => {
+        if (cancelled) return;
+        const list = (res.project ?? []).filter(
+          (p) =>
+            p.status === ProjectStatus.PROPOSED &&
+            !p.permissionless &&
+            projectApproverGroups(p.council).includes(group.index)
+        );
+        setApprovableProjects(list);
+      })
+      .catch(() => { if (!cancelled) setApprovableProjects([]); });
+    return () => { cancelled = true; };
+  }, [type, group.index]);
+  // The deep-linked or picked project, else the first approvable one.
+  const approveTarget =
+    approvableProjects?.find((p) => p.id === approvePick) ?? approvableProjects?.[0];
+  const editsApply = !!approveTarget && approveEdits.projectId === approveTarget.id;
+  const approveBudget =
+    editsApply && approveEdits.budget !== undefined
+      ? approveEdits.budget
+      : microToPlainAmount(approveTarget?.requested_budget);
+  const approveSpark =
+    editsApply && approveEdits.spark !== undefined
+      ? approveEdits.spark
+      : microToPlainAmount(approveTarget?.requested_spark ?? "0") || "0";
+  const setApproveBudget = (budget: string) => {
+    if (!approveTarget) return;
+    setApproveEdits((e) => ({ ...(e.projectId === approveTarget.id ? e : {}), projectId: approveTarget.id, budget }));
+  };
+  const setApproveSpark = (spark: string) => {
+    if (!approveTarget) return;
+    setApproveEdits((e) => ({ ...(e.projectId === approveTarget.id ? e : {}), projectId: approveTarget.id, spark }));
+  };
+  const approveBudgetMicro = parseDreamToUdream(approveBudget.trim() || "0");
+  const approveSparkMicro = parseSparkToUspark(approveSpark.trim() || "0");
+  const approveProblem = !approveTarget
+    ? "Pick a project to approve."
+    : approveBudgetMicro === null || approveSparkMicro === null
+      ? "Enter amounts as numbers."
+      : approvalProblem(approveTarget.requested_budget, approveTarget.requested_spark, approveBudgetMicro, approveSparkMicro) ??
+        (approveSparkMicro !== "0" && !canSpend ? "This body has no treasury to escrow SPARK from; approve with 0 SPARK." : null);
 
   // Curation challenge verdict. No chain-wide index of open challenges
   // exists, so the reviews are loaded per collection.
@@ -664,6 +730,24 @@ export default function NewCommunityProposal({
             MsgCompleteProject.fromPartial({ creator: group.policy_address, projectId: BigInt(completeProjectId) })
           ).finish(),
         });
+      } else if (type === "approve-project") {
+        if (approveProblem || !approveTarget || approveBudgetMicro === null || approveSparkMicro === null) {
+          throw new Error(approveProblem ?? "Pick a project to approve.");
+        }
+        // The approval must be the proposal's only message (x/commons
+        // checkProjectApprovalProposal); this type carries nothing else.
+        const { MsgApproveProjectBudget } = await import("@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/tx");
+        innerMessages.push({
+          typeUrl: RepMsgTypeUrls.ApproveProjectBudget,
+          value: MsgApproveProjectBudget.encode(
+            MsgApproveProjectBudget.fromPartial({
+              approver: group.policy_address,
+              projectId: BigInt(approveTarget.id),
+              approvedBudget: approveBudgetMicro,
+              approvedSpark: approveSparkMicro,
+            })
+          ).finish(),
+        });
       } else if (type === "sponsor-initiative") {
         const id = sponsorInitiativeId.trim();
         if (!/^\d+$/.test(id)) throw new Error("Initiative ID must be a positive integer");
@@ -735,6 +819,11 @@ export default function NewCommunityProposal({
           cancelMigrationId,
           completeProjectName: activeProjects.find((p) => p.id === completeProjectId)?.name ?? "",
           completeProjectId,
+          approveProjectId: approveTarget?.id ?? "",
+          approveProjectName: approveTarget?.name ?? "",
+          approveBudget: approveBudget.trim() || "0",
+          approveSpark: approveSpark.trim() || "0",
+          dreamDenom: dream,
           curationReviewId,
           curationUpheld,
           storageSummary: storageDraft?.summary ?? "",
@@ -1332,6 +1421,87 @@ export default function NewCommunityProposal({
         </div>
       )}
 
+      {type === "approve-project" && (
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-zinc-300">Project</label>
+            {approvableProjects === null ? (
+              <p className="text-sm text-zinc-500">Loading proposed projects...</p>
+            ) : approvableProjects.length === 0 ? (
+              <p className="text-sm text-zinc-500">No proposed projects are waiting for this body&apos;s approval.</p>
+            ) : (
+              <select
+                value={approveTarget?.id ?? ""}
+                onChange={(e) => setApproveProjectId(e.target.value)}
+                className="sd-select w-full"
+              >
+                {approvableProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    #{p.id} {p.name} ({councilLabel(p.council)})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {approveTarget && (
+            <>
+              <p className="text-xs text-zinc-400">
+                Requested {microToPlainAmount(approveTarget.requested_budget) || "0"} {dream}
+                {approveTarget.requested_spark && approveTarget.requested_spark !== "0" &&
+                  ` and ${microToPlainAmount(approveTarget.requested_spark)} ${config.displayDenom}`}
+                {" "}by <span className="font-mono">{truncateAddress(approveTarget.creator)}</span>
+                {approveTarget.expiry_block_height && approveTarget.expiry_block_height !== "0" &&
+                  `, expires at block ${approveTarget.expiry_block_height}`}
+                .
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-zinc-300">Approved budget ({dream})</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={approveBudget}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "" || /^\d*\.?\d*$/.test(v)) setApproveBudget(v);
+                    }}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-zinc-300">
+                    Approved {config.displayDenom}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={approveSpark}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "" || /^\d*\.?\d*$/.test(v)) setApproveSpark(v);
+                    }}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+              {approveProblem && <p className="text-xs text-red-400">{approveProblem}</p>}
+              {address && approveTarget.creator === address && members.length > 1 && (
+                <p className="text-xs text-amber-400">
+                  You created this project, so you are left out of this vote: the other members decide it.
+                </p>
+              )}
+            </>
+          )}
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Executing the proposal activates the project. The approval may be lower than the request, never
+            higher. Any {config.displayDenom} approved moves from this body&apos;s treasury into the project
+            escrow at once and counts against its spend limit; it is paid to assignees as initiatives complete,
+            and the rest comes back when the project ends. The project&apos;s creator is left out of the vote
+            (a body with a single member is exempt), and the proposal can carry no other action.
+          </p>
+        </div>
+      )}
+
       {type === "complete-project" && (
         <div className="space-y-2">
           <label className="mb-1.5 block text-sm font-medium text-zinc-300">Project</label>
@@ -1345,7 +1515,7 @@ export default function NewCommunityProposal({
             >
               {activeProjects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  #{p.id} {p.name} ({p.council})
+                  #{p.id} {p.name} ({councilLabel(p.council)})
                 </option>
               ))}
             </select>
@@ -1511,6 +1681,7 @@ export default function NewCommunityProposal({
             (type === "force-migration" && forceChecks.blocked) ||
             (type === "cancel-migration" && !cancelMigrationId) ||
             (type === "complete-project" && !completeProjectId) ||
+            (type === "approve-project" && !!approveProblem) ||
             (type === "resolve-curation" && !curationReviewId) ||
             (type === "sponsor-initiative" && (!sponsorInitiativeId.trim() || !sponsorAmount.trim() || sponsorTarget === null))
           }
@@ -1550,6 +1721,11 @@ function defaultMetadata(
     cancelMigrationId?: string;
     completeProjectName?: string;
     completeProjectId?: string;
+    approveProjectId?: string;
+    approveProjectName?: string;
+    approveBudget?: string;
+    approveSpark?: string;
+    dreamDenom?: string;
     curationReviewId?: string;
     curationUpheld?: boolean;
     storageSummary?: string;
@@ -1585,6 +1761,10 @@ function defaultMetadata(
       return `Cancel membership move #${ctx.cancelMigrationId || "?"}`;
     case "complete-project":
       return `Complete project #${ctx.completeProjectId || "?"} ${ctx.completeProjectName || ""}`.trim();
+    case "approve-project": {
+      const spark = ctx.approveSpark && ctx.approveSpark !== "0" ? ` and ${ctx.approveSpark} ${ctx.displayDenom}` : "";
+      return `Approve project #${ctx.approveProjectId || "?"}${ctx.approveProjectName ? ` "${ctx.approveProjectName}"` : ""} with ${ctx.approveBudget || "0"} ${ctx.dreamDenom || "DREAM"}${spark}`;
+    }
     case "sponsor-initiative":
       return `Sponsor initiative #${ctx.sponsorInitiativeId || "?"}${ctx.sponsorInitiativeTitle ? ` "${ctx.sponsorInitiativeTitle}"` : ""} with ${ctx.sponsorAmount || "?"} ${ctx.displayDenom}`;
     case "resolve-curation":

@@ -41,6 +41,7 @@ const VALID_ACTIONS: ProposalType[] = [
   "delete-category",
   "unhide-post",
   "sponsor-initiative",
+  "approve-project",
 ];
 
 export default function GovernancePage() {
@@ -70,6 +71,8 @@ function GovernancePageInner() {
   const initialPostId = searchParams.get("post_id") ?? undefined;
   // Pre-fill the initiative when reached from an initiative's SPARK panel.
   const initialInitiativeId = searchParams.get("initiative_id") ?? undefined;
+  // Pre-fill the project when reached from a PROPOSED project's approval link.
+  const initialProjectId = searchParams.get("project_id") ?? undefined;
   const urlView = VALID_VIEWS.includes(searchParams.get("view") as View)
     ? (searchParams.get("view") as View)
     : null;
@@ -406,6 +409,7 @@ function GovernancePageInner() {
               initialAction={effectiveAction}
               initialPostId={effectiveAction === "unhide-post" ? initialPostId : undefined}
               initialInitiativeId={effectiveAction === "sponsor-initiative" ? initialInitiativeId : undefined}
+              initialProjectId={effectiveAction === "approve-project" ? initialProjectId : undefined}
             />
           )}
 
