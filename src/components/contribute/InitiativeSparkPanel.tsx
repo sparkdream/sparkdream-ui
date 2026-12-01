@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { getRepParams, initiativeSponsorship } from "@/lib/api";
@@ -331,7 +332,14 @@ export default function InitiativeSparkPanel({ initiative, project, isOpsCommitt
                 {params && params.minSponsorship > ZERO && (
                   <> Minimum {formatSpark(params.minSponsorship)} {spark}.</>
                 )}
-                {" "}A group sponsors through a proposal instead.
+                {" "}A council or committee you sit on can{" "}
+                <Link
+                  href={`/governance?view=community-proposals&action=sponsor-initiative&initiative_id=${id}`}
+                  className="text-indigo-400 underline hover:text-indigo-300"
+                >
+                  propose sponsoring it
+                </Link>{" "}
+                from its treasury.
               </p>
             </>
           )}

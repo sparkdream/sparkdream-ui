@@ -32,6 +32,8 @@ interface CommunityProposalsProps {
   initialAction?: ProposalType;
   /** Forwarded to NewCommunityProposal — pre-fills the unhide-post form. */
   initialPostId?: string;
+  /** Forwarded to NewCommunityProposal — pre-fills the sponsor-initiative form. */
+  initialInitiativeId?: string;
 }
 
 export default function CommunityProposals({
@@ -42,6 +44,7 @@ export default function CommunityProposals({
   onRefresh,
   initialAction,
   initialPostId,
+  initialInitiativeId,
 }: CommunityProposalsProps) {
   const { address, signAndBroadcast } = useWallet();
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -170,6 +173,7 @@ export default function CommunityProposals({
             members={members}
             initialType={initialAction}
             initialPostId={initialPostId}
+            initialInitiativeId={initialInitiativeId}
             anonymousOnly={!isMember}
             onClose={() => setShowNewProposal(false)}
             onSuccess={() => {

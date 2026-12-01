@@ -31,6 +31,7 @@ import RedeemPanel from "@/components/futarchy/RedeemPanel";
 import WithdrawLiquidityPanel from "@/components/futarchy/WithdrawLiquidityPanel";
 import CancelMarketProposalPanel from "@/components/futarchy/CancelMarketProposalPanel";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { useCouncilTradeBlock } from "@/hooks/useCouncilTradeBlock";
 
 // Sidebar view selectors. Each maps to a different filter/projection over the
 // same underlying market list.
@@ -784,6 +785,7 @@ function FeaturedHero({
   const noProb = 1 - yesProb;
   const isActive = market.status === MarketStatus.ACTIVE;
   const isConf = isConfidenceMarket(market);
+  const blockedBy = useCouncilTradeBlock(market);
   const ends = formatBlocksTo(market.end_block, currentBlock);
   const liq = formatDream(remainingLiquidity(market));
   const twap = isActive ? runningTwap(market, currentBlock, yesProb) : null;
@@ -850,7 +852,9 @@ function FeaturedHero({
           </div>
           {isConf && market.target_group_policy && (
             <p className="subtitle">
-              Members of the council this vote judges can&apos;t trade in it.
+              {blockedBy
+                ? `You sit on ${blockedBy}, which this vote covers, so you can't trade in it.`
+                : "Members of the council this vote judges, and of its parent and child bodies, can't trade in it."}
             </p>
           )}
 
@@ -906,9 +910,9 @@ function FeaturedHero({
           <div className="trade-row">
             <button
               className="sd-btn sd-btn-yes"
-              disabled={!isActive || !canTrade}
+              disabled={!isActive || !canTrade || !!blockedBy}
               onClick={() => onTrade("yes")}
-              title={!canTrade ? "Connect a wallet to trade" : !isActive ? "Market not active" : "Buy YES (MsgTrade)"}
+              title={!canTrade ? "Connect a wallet to trade" : !isActive ? "Market not active" : blockedBy ? `Members of ${blockedBy} can't trade in this vote` : "Buy YES (MsgTrade)"}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <polyline points="20 6 9 17 4 12" />
@@ -917,9 +921,9 @@ function FeaturedHero({
             </button>
             <button
               className="sd-btn sd-btn-no"
-              disabled={!isActive || !canTrade}
+              disabled={!isActive || !canTrade || !!blockedBy}
               onClick={() => onTrade("no")}
-              title={!canTrade ? "Connect a wallet to trade" : !isActive ? "Market not active" : "Buy NO (MsgTrade)"}
+              title={!canTrade ? "Connect a wallet to trade" : !isActive ? "Market not active" : blockedBy ? `Members of ${blockedBy} can't trade in this vote` : "Buy NO (MsgTrade)"}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <line x1="18" y1="6" x2="6" y2="18" />

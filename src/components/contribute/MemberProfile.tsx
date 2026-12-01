@@ -57,6 +57,45 @@ function left(max: bigint, used: bigint): bigint {
   return max > used ? max - used : ZERO;
 }
 
+const ATTO = BigInt("1000000000000000000");
+
+/** LegacyDec string ("0.150000000000000000") times an integer, truncated. */
+function mulDec(dec: unknown, n: bigint): bigint {
+  if (typeof dec !== "string" || !/^\d+(\.\d+)?$/.test(dec)) return ZERO;
+  const [whole, frac = ""] = dec.split(".");
+  const atto = BigInt(whole) * ATTO + BigInt((frac + "0".repeat(18)).slice(0, 18));
+  return (atto * n) / ATTO;
+}
+
+/**
+ * Initiative work limits (chain v1.1.2): the DREAM one member's completed
+ * initiatives may mint per season (max_member_initiative_reward_share of the
+ * season cap), and the reviewed work Established trust needs.
+ */
+interface WorkLimits {
+  /** Micro-DREAM minted this season by this member's completions. */
+  rewardUsed: bigint;
+  /** Null when the chain sets no per-member cap. */
+  rewardCap: bigint | null;
+  /** established_min_reviewed_initiatives; 0 = no such gate. */
+  establishedMinReviewed: number;
+}
+
+function computeWorkLimits(m: RepMember, p: Record<string, unknown>, season: bigint | null): WorkLimits {
+  const seasonCap = big(p.max_initiative_rewards_per_season);
+  const cap = mulDec(p.max_member_initiative_reward_share, seasonCap);
+  const stamp = m.last_initiative_reward_season;
+  const used =
+    season !== null && stamp !== undefined && /^\d+$/.test(String(stamp)) && BigInt(stamp) === season
+      ? big(m.initiative_rewards_this_season)
+      : ZERO;
+  return {
+    rewardUsed: used,
+    rewardCap: cap > ZERO ? cap : null,
+    establishedMinReviewed: Number(p.established_min_reviewed_initiatives ?? 0) || 0,
+  };
+}
+
 /**
  * Remaining transfer allowances (chain commit b9da52e). Every counter on the
  * member record resets lazily on the next transfer, so one stamped with an
@@ -97,6 +136,7 @@ export default function MemberProfile() {
   const [error, setError] = useState<unknown>(null);
   const [notFound, setNotFound] = useState(false);
   const [allowances, setAllowances] = useState<Allowances | null>(null);
+  const [workLimits, setWorkLimits] = useState<WorkLimits | null>(null);
 
   const fetchMember = useCallback(async () => {
     if (!address) return;
@@ -124,8 +164,10 @@ export default function MemberProfile() {
             ? BigInt(seasonRes.value.number)
             : null;
         setAllowances(computeAllowances(res.member, p, epoch, season));
+        setWorkLimits(computeWorkLimits(res.member, p, season));
       } else {
         setAllowances(null);
+        setWorkLimits(null);
       }
     } catch (err) {
       if (isMissingEndpoint(err)) {
@@ -249,10 +291,47 @@ export default function MemberProfile() {
             <dt className="text-zinc-500">Completed initiatives</dt>
             <dd className="text-zinc-300">{member.completed_initiatives_count}</dd>
           </div>
+          {/* Externally assigned or independently reviewed completions.
+              With interims, they are the reviewed work Established trust
+              needs (chain v1.1.2): self-assigned, unreviewed work alone
+              does not count. */}
+          {member.completed_verified_initiatives_count !== undefined && (
+            <div className="flex justify-between gap-4">
+              <dt className="text-zinc-500">Reviewed initiatives</dt>
+              <dd className="text-right text-zinc-300">
+                {member.completed_verified_initiatives_count}
+                {workLimits &&
+                  workLimits.establishedMinReviewed > 0 &&
+                  member.trust_level === "TRUST_LEVEL_PROVISIONAL" && (
+                    <span className="block text-xs text-zinc-500">
+                      {(() => {
+                        const done =
+                          (member.completed_verified_initiatives_count ?? 0) + (member.completed_interims_count ?? 0);
+                        const need = workLimits.establishedMinReviewed;
+                        return done >= need
+                          ? `With interims, ${done} of the ${need} Established needs`
+                          : `With interims, ${done} of ${need} needed for Established`;
+                      })()}
+                    </span>
+                  )}
+              </dd>
+            </div>
+          )}
           <div className="flex justify-between">
             <dt className="text-zinc-500">Completed interims</dt>
             <dd className="text-zinc-300">{member.completed_interims_count}</dd>
           </div>
+          {workLimits?.rewardCap != null && (
+            <div className="flex justify-between gap-4">
+              <dt className="text-zinc-500">Initiative {dream} minted this season</dt>
+              <dd className="text-right" style={{ color: "var(--amber)" }}>
+                {formatDream(workLimits.rewardUsed.toString())} of {formatDream(workLimits.rewardCap.toString())}
+                <span className="block text-xs text-zinc-500">
+                  A completion past your share is refused until next season
+                </span>
+              </dd>
+            </div>
+          )}
           <div className="flex justify-between">
             <dt className="text-zinc-500">Season joined</dt>
             <dd className="text-zinc-300">{member.joined_season}</dd>

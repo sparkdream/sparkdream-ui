@@ -8,6 +8,7 @@ import { dreamToMicro, formatDream } from "@/lib/reveal-fmt";
 import { MarketStatus, MARKET_STATUS_LABELS, type Market, type FutarchyParams } from "@/types/futarchy";
 import ActionPanel from "./ActionPanel";
 import NumberInput from "@/components/NumberInput";
+import { useCouncilTradeBlock } from "@/hooks/useCouncilTradeBlock";
 
 export default function TradePanel({
   market,
@@ -36,6 +37,9 @@ export default function TradePanel({
   const [slippageBps, setSlippageBps] = useState(200);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Members of the judged council (and its parent or child bodies) may not
+  // trade in its Confidence Vote market.
+  const blockedBy = useCouncilTradeBlock(market);
 
   const amountMicro = useMemo(() => dreamToMicro(amount), [amount]);
 
@@ -160,6 +164,11 @@ export default function TradePanel({
               is closed.
             </div>
           )}
+          {blockedBy && (
+            <div className="err">
+              You sit on {blockedBy}, which this confidence vote covers, so you can&apos;t trade in it.
+            </div>
+          )}
           {onProposeCancel && (
             <button
               type="button"
@@ -178,7 +187,7 @@ export default function TradePanel({
             type="button"
             className={`sd-btn ${outcome === "yes" ? "sd-btn-yes" : "sd-btn-no"}`}
             onClick={submit}
-            disabled={submitting || settled || !address || !amountMicro || amountBelowTick}
+            disabled={submitting || settled || !address || !amountMicro || amountBelowTick || !!blockedBy}
           >
             {submitting ? "Submitting…" : `Buy ${outcome.toUpperCase()}`}
           </button>

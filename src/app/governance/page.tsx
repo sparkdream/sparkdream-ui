@@ -40,6 +40,7 @@ const VALID_ACTIONS: ProposalType[] = [
   "create-category",
   "delete-category",
   "unhide-post",
+  "sponsor-initiative",
 ];
 
 export default function GovernancePage() {
@@ -67,6 +68,8 @@ function GovernancePageInner() {
     : undefined;
   // Pre-fill post_id when reached via the SentinelPanel COC-override deep-link.
   const initialPostId = searchParams.get("post_id") ?? undefined;
+  // Pre-fill the initiative when reached from an initiative's SPARK panel.
+  const initialInitiativeId = searchParams.get("initiative_id") ?? undefined;
   const urlView = VALID_VIEWS.includes(searchParams.get("view") as View)
     ? (searchParams.get("view") as View)
     : null;
@@ -402,6 +405,7 @@ function GovernancePageInner() {
               onRefresh={fetchGroupData}
               initialAction={effectiveAction}
               initialPostId={effectiveAction === "unhide-post" ? initialPostId : undefined}
+              initialInitiativeId={effectiveAction === "sponsor-initiative" ? initialInitiativeId : undefined}
             />
           )}
 

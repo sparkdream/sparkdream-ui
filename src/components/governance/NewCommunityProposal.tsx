@@ -4,15 +4,15 @@ import { useState, useEffect } from "react";
 import type { Category, Group, Member } from "@/types/commons";
 import { BallotMode, BallotModeNumber, groupBallotMode } from "@/types/commons";
 import { CollectMsgTypeUrls, CommonsMsgTypeUrls, ForumMsgTypeUrls, RepIdentityMsgTypeUrls, RepMsgTypeUrls } from "@/lib/tx";
-import { getCouncilMembers, getGrantsByGranter, getPolicyPermissions, getSessionParams, listCategories, listCurationReviews, listGroups, listRepMemberMigrations, listRepProjects } from "@/lib/api";
-import type { MemberMigration, RepProject } from "@/types/rep";
-import { MIGRATION_PATH_LABELS, MigrationPath, MigrationStatus, ProjectStatus } from "@/types/rep";
+import { getRepInitiative, getCouncilMembers, getGrantsByGranter, getPolicyPermissions, getSessionParams, listCategories, listCurationReviews, listGroups, listRepMemberMigrations, listRepProjects } from "@/lib/api";
+import type { Initiative, MemberMigration, RepProject } from "@/types/rep";
+import { INITIATIVE_STATUS_LABELS, InitiativeStatus, MIGRATION_PATH_LABELS, MigrationPath, MigrationStatus, ProjectStatus } from "@/types/rep";
 import type { CurationReview } from "@/types/collect";
 import { formatPeriod, int, isLive } from "@/lib/grants";
 import type { Grant } from "@/types/session";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
-import { truncateAddress } from "@/lib/utils";
+import { parseSparkToUspark, truncateAddress } from "@/lib/utils";
 import { canSpendTreasury } from "@/lib/commons";
 import NumberInput from "@/components/NumberInput";
 import AnonymousToggle from "@/components/AnonymousToggle";
@@ -44,6 +44,7 @@ export type ProposalType =
   | "cancel-migration"
   | "complete-project"
   | "resolve-curation"
+  | "sponsor-initiative"
   | StorageProposalKind;
 
 const PROPOSAL_TYPES: { value: ProposalType; label: string; description: string }[] = [
@@ -61,6 +62,7 @@ const PROPOSAL_TYPES: { value: ProposalType; label: string; description: string 
   { value: "cancel-migration", label: "Cancel a membership move", description: "Stop a pending key change or committee move" },
   { value: "complete-project", label: "Complete project", description: "Record an active project as completed and settle its stakes" },
   { value: "resolve-curation", label: "Resolve curation challenge", description: "Decide a challenge against a curator's collection review" },
+  { value: "sponsor-initiative", label: "Sponsor initiative", description: "Escrow treasury SPARK for an initiative's assignee, paid if the work completes" },
   // x/storage: approvals, voids, flags and prices (StorageProposalFields).
   ...STORAGE_PROPOSAL_TYPES,
 ];
@@ -88,6 +90,8 @@ const REQUIRED_MESSAGES: Record<ProposalType, string[]> = {
   // Operations Committees (and gov) hold these.
   "complete-project": [RepMsgTypeUrls.CompleteProject],
   "resolve-curation": [CollectMsgTypeUrls.ResolveCurationChallenge],
+  // Councils and committees hold this (chain v1.1.2 SPARK pay).
+  "sponsor-initiative": [RepMsgTypeUrls.SponsorInitiative],
   // x/storage: a body is offered what its list holds. The Technical
   // Operations Committee, the storage operators' controller, holds the
   // operator side (approve, remove, void) and the price message; the Commons
@@ -105,6 +109,8 @@ interface NewCommunityProposalProps {
   initialType?: ProposalType;
   /** Pre-fill the unhide-post form when the proposal type defaults to "unhide-post". */
   initialPostId?: string;
+  /** Pre-fill the sponsor-initiative form (deep link from an initiative). */
+  initialInitiativeId?: string;
   /** The proposer isn't on this council: the proposal can only be submitted
    *  anonymously, which x/commons accepts from any member. */
   anonymousOnly?: boolean;
@@ -117,6 +123,7 @@ export default function NewCommunityProposal({
   onSuccess,
   initialType,
   initialPostId,
+  initialInitiativeId,
   anonymousOnly = false,
 }: NewCommunityProposalProps) {
   const { address, signAndBroadcast } = useWallet();
@@ -132,7 +139,7 @@ export default function NewCommunityProposal({
   // Reject a deep-linked initialType="treasury-spend" for non-spending groups
   // — otherwise the picker would hide the option but the spend form would
   // still render for the seeded `type`.
-  const spendTypes: ProposalType[] = ["treasury-spend", "recurring-spend", "cancel-recurring"];
+  const spendTypes: ProposalType[] = ["treasury-spend", "recurring-spend", "cancel-recurring", "sponsor-initiative"];
   const safeInitialType: ProposalType | undefined =
     initialType && spendTypes.includes(initialType) && !canSpend ? "general" : initialType;
   const [type, setType] = useState<ProposalType>(safeInitialType ?? "general");
@@ -274,6 +281,34 @@ export default function NewCommunityProposal({
   // governance page is reached via the SentinelPanel deep-link
   // (`/governance?...&action=unhide-post&post_id=N`).
   const [unhidePostId, setUnhidePostId] = useState(initialPostId ?? "");
+
+  // Sponsor-initiative fields: treasury SPARK escrowed for an initiative's
+  // assignee (MsgSponsorInitiative signed by the group policy). The preview
+  // reads the initiative so the council votes on a named piece of work.
+  const [sponsorInitiativeId, setSponsorInitiativeId] = useState(initialInitiativeId ?? "");
+  const [sponsorAmount, setSponsorAmount] = useState("");
+  // Keyed by the id it was read for; undefined while nothing valid is typed
+  // or the read for the current id hasn't landed.
+  const [sponsorRead, setSponsorRead] = useState<{ id: string; initiative: Initiative | null } | null>(null);
+  const sponsorIdTrimmed = sponsorInitiativeId.trim();
+  const sponsorTarget: Initiative | null | undefined =
+    type === "sponsor-initiative" && sponsorRead && sponsorRead.id === sponsorIdTrimmed
+      ? sponsorRead.initiative
+      : undefined;
+  useEffect(() => {
+    const id = sponsorIdTrimmed;
+    if (type !== "sponsor-initiative" || !/^\d+$/.test(id)) return;
+    let live = true;
+    const t = setTimeout(() => {
+      getRepInitiative(id)
+        .then((r) => live && setSponsorRead({ id, initiative: r.initiative ?? null }))
+        .catch(() => live && setSponsorRead({ id, initiative: null }));
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [type, sponsorIdTrimmed]);
 
   // Member migration rows (Commons Governance Committee), one
   // MsgForceMigration each. Every new address still has to accept, and the
@@ -629,6 +664,18 @@ export default function NewCommunityProposal({
             MsgCompleteProject.fromPartial({ creator: group.policy_address, projectId: BigInt(completeProjectId) })
           ).finish(),
         });
+      } else if (type === "sponsor-initiative") {
+        const id = sponsorInitiativeId.trim();
+        if (!/^\d+$/.test(id)) throw new Error("Initiative ID must be a positive integer");
+        const amount = parseSparkToUspark(sponsorAmount.trim());
+        if (!amount || amount === "0") throw new Error(`Enter a ${config.displayDenom} amount above zero`);
+        const { MsgSponsorInitiative } = await import("@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/tx");
+        innerMessages.push({
+          typeUrl: RepMsgTypeUrls.SponsorInitiative,
+          value: MsgSponsorInitiative.encode(
+            MsgSponsorInitiative.fromPartial({ sponsor: group.policy_address, initiativeId: BigInt(id), amount })
+          ).finish(),
+        });
       } else if (type === "resolve-curation") {
         if (!curationReviewId) throw new Error("Pick a challenged review");
         const { MsgResolveCurationChallenge } = await import("@sparkdreamnft/sparkdreamjs/sparkdream/collect/v1/tx");
@@ -691,6 +738,9 @@ export default function NewCommunityProposal({
           curationReviewId,
           curationUpheld,
           storageSummary: storageDraft?.summary ?? "",
+          sponsorInitiativeId: sponsorInitiativeId.trim(),
+          sponsorInitiativeTitle: sponsorTarget?.title ?? "",
+          sponsorAmount: sponsorAmount.trim(),
         });
 
       if (anonymous) {
@@ -1173,6 +1223,61 @@ export default function NewCommunityProposal({
         </div>
       )}
 
+      {type === "sponsor-initiative" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-300">Initiative ID</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={sponsorInitiativeId}
+                onChange={(e) => setSponsorInitiativeId(e.target.value)}
+                placeholder="e.g. 12"
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-zinc-300">
+                Amount ({config.displayDenom})
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={sponsorAmount}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "" || /^\d*\.?\d*$/.test(v)) setSponsorAmount(v);
+                }}
+                placeholder="e.g. 100"
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-4 py-2.5 font-mono text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+          {sponsorTarget === null && (
+            <p className="text-xs text-red-400">No initiative with that ID.</p>
+          )}
+          {sponsorTarget && (
+            <p className="text-xs text-zinc-400">
+              #{sponsorTarget.id} {sponsorTarget.title} ·{" "}
+              {INITIATIVE_STATUS_LABELS[sponsorTarget.status] ?? sponsorTarget.status}
+              {sponsorTarget.status !== InitiativeStatus.OPEN &&
+                sponsorTarget.status !== InitiativeStatus.ASSIGNED && (
+                  <span className="text-red-400"> · only open or assigned work can be sponsored</span>
+                )}
+            </p>
+          )}
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Moved from this body&apos;s treasury into escrow when the proposal executes. Paid to the
+            assignee in full if the initiative completes, and refunded here if it is closed or
+            rejected. It counts against this body&apos;s spend limit and the tier&apos;s treasury
+            {" "}{config.displayDenom}{" "}
+            cap. The chain refuses it if one of this body&apos;s members is the assignee,
+            apprentice, initiative creator or project creator.
+          </p>
+        </div>
+      )}
+
       {type === "unhide-post" && (
         <div className="space-y-3">
           <div>
@@ -1406,7 +1511,8 @@ export default function NewCommunityProposal({
             (type === "force-migration" && forceChecks.blocked) ||
             (type === "cancel-migration" && !cancelMigrationId) ||
             (type === "complete-project" && !completeProjectId) ||
-            (type === "resolve-curation" && !curationReviewId)
+            (type === "resolve-curation" && !curationReviewId) ||
+            (type === "sponsor-initiative" && (!sponsorInitiativeId.trim() || !sponsorAmount.trim() || sponsorTarget === null))
           }
           className="sd-btn sd-btn-primary"
         >
@@ -1447,6 +1553,9 @@ function defaultMetadata(
     curationReviewId?: string;
     curationUpheld?: boolean;
     storageSummary?: string;
+    sponsorInitiativeId?: string;
+    sponsorInitiativeTitle?: string;
+    sponsorAmount?: string;
   }
 ): string {
   switch (type) {
@@ -1476,6 +1585,8 @@ function defaultMetadata(
       return `Cancel membership move #${ctx.cancelMigrationId || "?"}`;
     case "complete-project":
       return `Complete project #${ctx.completeProjectId || "?"} ${ctx.completeProjectName || ""}`.trim();
+    case "sponsor-initiative":
+      return `Sponsor initiative #${ctx.sponsorInitiativeId || "?"}${ctx.sponsorInitiativeTitle ? ` "${ctx.sponsorInitiativeTitle}"` : ""} with ${ctx.sponsorAmount || "?"} ${ctx.displayDenom}`;
     case "resolve-curation":
       return `${ctx.curationUpheld ? "Uphold" : "Reject"} the challenge on curation review #${ctx.curationReviewId || "?"}`;
     default:
