@@ -470,10 +470,14 @@ const INITIATIVE_SORT_QUERY: Record<InitiativeSort, { sortBy?: InitiativeSortKey
 // no required conviction (the permissionless ones) has no threshold to track, so
 // it shows a muted note instead.
 //
-// The fill splits into two segments (design 2a): everyone else's conviction in
-// the state color and *your* contribution in a lighter tint of the same hue.
-// Both are conviction, not DREAM — a member at the per-member cap owns a smaller
-// slice of the bar than their DREAM share would suggest, which is the point.
+// The bar is the threshold, filled with what counts toward completion: inside
+// conviction (from the work's own circle) in a light tint on the left, capped
+// at the share external conviction is not required to cover, then external
+// conviction solid on the right, then what is missing, with missing external
+// conviction outlined in amber. The percentage is the counted share, so an
+// initiative whose total is over the threshold but whose external part is
+// short reads below 100%. Your own conviction is in the tooltip. Everything is
+// conviction, not DREAM.
 //
 // This deliberately does NOT show DREAM staked against the initiative's budget.
 // The two are different quantities (a budget of 80 DREAM against a threshold of
@@ -491,6 +495,8 @@ function ConvictionMeter({
   yours = 0,
   externalCurrent = 0,
   externalRequired = 0,
+  externalRatio = 0,
+  selfAssigned = false,
   poolMicro,
   budgetMicro = BigInt(0),
   released = false,
@@ -500,6 +506,11 @@ function ConvictionMeter({
   yours?: number;
   externalCurrent?: number;
   externalRequired?: number;
+  /** Share of the threshold that must come from unaffiliated members. */
+  externalRatio?: number;
+  /** The assignee authored the initiative or created its project, which
+   *  raises the share to self_assigned_external_conviction_ratio. */
+  selfAssigned?: boolean;
   poolMicro?: bigint;
   budgetMicro?: bigint;
   released?: boolean;
@@ -521,50 +532,88 @@ function ConvictionMeter({
   if (!(required > 0)) {
     return <div className="text-xs text-zinc-600">No conviction threshold</div>;
   }
-  const ratio = current / required;
-  // Two independent gates, both from CanCompleteInitiative: the total must reach
-  // the threshold AND enough of it must come from members unaffiliated with the
-  // work. An initiative over 100% that hasn't cleared the external gate is not
-  // ready, so it reads amber rather than the emerald of a genuinely met bar.
-  const totalMet = current >= required;
-  const externalMet = externalRequired <= 0 || externalCurrent >= externalRequired;
-  const met = totalMet && externalMet;
-  const fillPct = Math.min(ratio, 1) * 100;
-  const yoursPct = current > 0 ? fillPct * Math.min(yours / current, 1) : 0;
-  const othersPct = Math.max(0, fillPct - yoursPct);
-  const barColor = met ? "bg-emerald-400" : totalMet ? "bg-amber-400" : "bg-indigo-400";
-  const yoursColor = met ? "bg-emerald-200" : totalMet ? "bg-amber-200" : "bg-indigo-300";
-  const textColor = met ? "text-emerald-400" : totalMet ? "text-amber-400" : "text-indigo-300";
+  // Two gates on one total, both from CanCompleteInitiative: the total must
+  // reach the threshold AND at least externalRequired of it must come from
+  // members unaffiliated with the work. Inside conviction can therefore only
+  // ever cover required - externalRequired of the threshold, so the bar counts
+  // it up to there: inside (light, left), outside (solid, right), then what is
+  // missing. Inside conviction beyond its share fills nothing, which is why an
+  // initiative over 100% in total can still be short.
+  const showExternal = externalRequired > 0;
+  const insideTotal = Math.max(0, current - Math.max(externalCurrent, 0));
+  const insideCap = showExternal ? Math.max(0, required - externalRequired) : required;
+  const insideCounted = showExternal ? Math.min(insideTotal, insideCap) : 0;
+  const outsideCounted = showExternal
+    ? Math.min(Math.max(externalCurrent, 0), required - insideCounted)
+    : Math.min(Math.max(current, 0), required);
+  const counted = insideCounted + outsideCounted;
+  const missing = Math.max(0, required - counted);
+  const externalMissing = showExternal ? Math.max(0, externalRequired - externalCurrent) : 0;
+  const externalMissingShown = Math.min(externalMissing, missing);
+  const otherMissing = Math.max(0, missing - externalMissingShown);
+  const insideBeyondShare = Math.max(0, insideTotal - insideCounted);
+  const met = missing <= 0 && externalMissing <= 0;
+  const pct = (n: number) => (n / required) * 100;
+
+  const fillColor = met ? "bg-emerald-400" : "bg-indigo-400";
+  const textColor = met ? "text-emerald-400" : externalMissing > 0 ? "text-amber-400" : "text-indigo-300";
   const backing =
     poolMicro !== undefined
-      ? ` · backed by ${fmtDream(poolMicro)} ${dream}${
+      ? `\nBacked by ${fmtDream(poolMicro)} ${dream}${
           budgetMicro > BigInt(0) ? ` toward a ${fmtDream(budgetMicro)} ${dream} budget` : ""
-        }`
+        }.`
       : "";
-  const externalNote =
-    externalRequired > 0
-      ? ` · external ${fmtConv(externalCurrent)} / ${fmtConv(externalRequired)} required${
-          totalMet && !externalMet ? " (not yet met)" : ""
-        }`
-      : "";
+  const ratioText = externalRatio > 0 ? `${Math.round(externalRatio * 100)}%` : "part";
+  const tooltip = [
+    `Counted toward completion: ${fmtConv(counted)} of ${fmtConv(required)} (total staked conviction ${fmtConv(current)}).`,
+    showExternal
+      ? `External conviction (solid) comes from members unaffiliated with the work: not the assignee, the initiative's author, the project's creator, or members linked to them by invitation. At least ${ratioText} of the threshold (${fmtConv(externalRequired)}) must be external${
+          selfAssigned ? ", raised from the usual share because the assignee authored the initiative or created its project" : ""
+        }. External now: ${fmtConv(externalCurrent)}.`
+      : "",
+    showExternal
+      ? `Inside conviction (light) counts for at most the remaining ${fmtConv(insideCap)}. Inside now: ${fmtConv(insideTotal)}${
+          insideBeyondShare > 0 ? `, of which ${fmtConv(insideBeyondShare)} is beyond that share and counts for nothing` : ""
+        }.`
+      : "",
+    yours > 0 ? `Yours: ${fmtConv(yours)}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n") + backing;
+
   return (
-    <div
-      className="w-full"
-      title={`Conviction ${fmtConv(current)} / ${fmtConv(required)} required${externalNote}${backing}`}
-    >
+    <div className="w-full" title={tooltip}>
       <div className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
-        <span className={`font-semibold ${textColor}`}>{Math.round(ratio * 100)}%</span>
+        <span className={`font-semibold ${textColor}`}>{Math.floor(pct(counted))}%</span>
         {/* Unit spelled out. Bare figures next to a "80 DREAM" budget on the
             metadata line above read as DREAM, and a conviction score is a
             different quantity an order of magnitude larger. */}
         <span className="truncate text-zinc-500">
-          {fmtConv(current)} / {fmtConv(required)} conviction
+          {fmtConv(counted)} / {fmtConv(required)} conviction
         </span>
       </div>
       <div className="mt-1.5 flex h-1.5 gap-px overflow-hidden rounded-full bg-zinc-700/50">
-        <div className={`h-full ${barColor}`} style={{ width: `${othersPct}%` }} />
-        {yoursPct > 0 && <div className={`h-full ${yoursColor}`} style={{ width: `${yoursPct}%` }} />}
+        {insideCounted > 0 && (
+          <div className={`h-full ${fillColor} opacity-40`} style={{ width: `${pct(insideCounted)}%` }} />
+        )}
+        {outsideCounted > 0 && <div className={`h-full ${fillColor}`} style={{ width: `${pct(outsideCounted)}%` }} />}
+        {/* What is missing, the external part marked so it reads as the
+            external gate rather than as plain unfilled bar. */}
+        {externalMissingShown > 0 && (
+          <div
+            className="h-full rounded-sm border border-dashed border-amber-400/80 bg-amber-400/10"
+            style={{ width: `${pct(externalMissingShown)}%` }}
+          />
+        )}
+        {otherMissing > 0 && <div className="h-full" style={{ width: `${pct(otherMissing)}%` }} />}
       </div>
+      {showExternal && !met && (
+        <div className={`mt-1 truncate font-mono text-[10px] ${externalMissing > 0 ? "text-amber-400" : "text-zinc-500"}`}>
+          {externalMissing > 0
+            ? `${fmtConv(externalMissing)} external conviction missing${selfAssigned ? " (self-assigned)" : ""}`
+            : `${fmtConv(missing)} conviction missing`}
+        </div>
+      )}
     </div>
   );
 }
@@ -2190,8 +2239,12 @@ export default function InitiativeList() {
             // longer decides anything, so the panel's projections are noise.
             const terminalWithdrawal = !canAddStake && !stakesReleased;
             // The external-conviction gate the chain checks alongside the total.
-            // A self-assigned initiative (assignee is the project creator) needs
-            // the whole threshold from unaffiliated members.
+            // A self-assigned initiative needs self_assigned_external_conviction_ratio
+            // of the threshold from unaffiliated members (0.75 by default)
+            // instead of external_conviction_ratio. The chain also treats an
+            // assignee sitting on the project's SPARK funder as self-assigned
+            // while the initiative carries project SPARK; that case needs the
+            // funder group's members and is not detected here.
             const extConv = live ? live.external : parseFloat(ini.external_conviction || "0");
             // IsSelfAssigned counts the initiative's AUTHOR as well as the
             // project's creator (x/rep/keeper/helpers.go). Testing only the
@@ -2401,6 +2454,8 @@ export default function InitiativeList() {
                       yours={yoursConvNow}
                       externalCurrent={extConv}
                       externalRequired={extReqConv}
+                      externalRatio={extRatio}
+                      selfAssigned={selfAssigned}
                       poolMicro={poolMicro}
                       budgetMicro={BigInt(ini.budget || "0")}
                       released={stakesReleased}
@@ -3169,7 +3224,7 @@ export default function InitiativeList() {
                                 ? "."
                                 : `, and until ${Math.round(extReqConv).toLocaleString()} of it comes from members unaffiliated with the work, currently ${Math.round(extConv).toLocaleString()}.${
                                     selfAssigned
-                                      ? " Because you took on your own initiative, that unaffiliated share is the whole threshold rather than half, and your own stake does not count toward it."
+                                      ? ` Because you took on your own initiative, that unaffiliated share is ${Math.round(convictionParams.selfAssignedExternalRatio * 100)}% of the threshold rather than ${Math.round(convictionParams.externalRatio * 100)}%, and your own stake does not count toward it.`
                                       : ""
                                   }`
                             }`}
