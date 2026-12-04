@@ -25,7 +25,8 @@ export interface SessionParams {
   max_msg_types_per_session: string;
   max_expiration: string;
   // Cap for narrow keys: 1-2 service action types (lib/grants
-  // NARROW_SESSION_MSG_TYPES, chain v1.0.57) and no self-revoke
+  // NARROW_SESSION_MSG_TYPES, chain v1.0.57) or the types of one worker
+  // profile (NARROW_SESSION_PROFILES, chain v1.1.2), and no self-revoke
   // (chain v1.0.56+; older chains omit it and every key gets max_expiration).
   narrow_session_max_expiration?: string;
   max_spend_limit_amount: string;

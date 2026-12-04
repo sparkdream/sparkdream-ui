@@ -54,10 +54,38 @@ export const NARROW_SESSION_MSG_TYPES: ReadonlySet<string> = new Set([
 ]);
 export const NARROW_SESSION_MAX_MSG_TYPES = 2;
 
+const CHECKPOINT = "/sparkdream.service.v1.MsgSubmitCheckpoint";
+
+/**
+ * Chain x/session NarrowSessionProfiles: the message sets of unattended
+ * workers. A key naming only types of one profile, however many, without
+ * self-revoke, may also live up to narrow_session_max_expiration. Mixing two
+ * profiles, or a profile type with any other type, keeps max_expiration.
+ */
+export const NARROW_SESSION_PROFILES: readonly { label: string; types: ReadonlySet<string> }[] = [
+  {
+    // Storage operator worker (chain v1.1.2).
+    label: "storage operator worker",
+    types: new Set([
+      "/sparkdream.storage.v1.MsgClaimRequest",
+      "/sparkdream.storage.v1.MsgExtendClaim",
+      "/sparkdream.storage.v1.MsgCompleteRequest",
+      "/sparkdream.storage.v1.MsgDeclineRequest",
+      CHECKPOINT,
+    ]),
+  },
+  {
+    // Storage scanner worker (added after chain v1.1.2; older chains give it max_expiration).
+    label: "storage scanner worker",
+    types: new Set(["/sparkdream.storage.v1.MsgFlagRemoved", CHECKPOINT]),
+  },
+];
+
 /** Mirrors x/session IsNarrowSession. */
 export function isNarrowSession(msgTypes: string[], allowSelfRevoke: boolean): boolean {
-  if (allowSelfRevoke || msgTypes.length === 0 || msgTypes.length > NARROW_SESSION_MAX_MSG_TYPES) return false;
-  return msgTypes.every((t) => NARROW_SESSION_MSG_TYPES.has(t));
+  if (allowSelfRevoke || msgTypes.length === 0) return false;
+  if (msgTypes.length <= NARROW_SESSION_MAX_MSG_TYPES && msgTypes.every((t) => NARROW_SESSION_MSG_TYPES.has(t))) return true;
+  return NARROW_SESSION_PROFILES.some((p) => msgTypes.every((t) => p.types.has(t)));
 }
 
 /** Compiled PendingGrantTTL on the networks: a pending grant waits at most a day. */

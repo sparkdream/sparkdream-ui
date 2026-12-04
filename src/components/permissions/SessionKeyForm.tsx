@@ -7,7 +7,7 @@ import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { sessionKeyGrantMsg } from "@/lib/grantMsgs";
 import { parseDreamToUdream, parseSparkToUspark } from "@/lib/utils";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
-import { NARROW_SESSION_MAX_MSG_TYPES, durationSeconds, int, isNarrowSession, msgTypeLabel } from "@/lib/grants";
+import { NARROW_SESSION_MAX_MSG_TYPES, NARROW_SESSION_PROFILES, durationSeconds, int, isNarrowSession, msgTypeLabel } from "@/lib/grants";
 import NumberInput from "@/components/NumberInput";
 import { AddressInput, ConsentNotice, Field, FormActions, FormShell, INPUT_CLASS, useResolvedAddress } from "./fields";
 
@@ -198,8 +198,8 @@ export default function SessionKeyForm({
           help={
             narrowMaxDays > broadMaxDays
               ? narrow
-                ? `Max ${maxDays} days for a service key with ${NARROW_SESSION_MAX_MSG_TYPES} or fewer checkpoint or federation actions`
-                : `Max ${maxDays} day${maxDays === 1 ? "" : "s"}; ${narrowMaxDays} for a service key with ${NARROW_SESSION_MAX_MSG_TYPES} or fewer checkpoint or federation actions and no self-revoke`
+                ? `Max ${maxDays} days for a service key`
+                : `Max ${maxDays} day${maxDays === 1 ? "" : "s"}; ${narrowMaxDays} for a service key (${NARROW_SESSION_MAX_MSG_TYPES} or fewer checkpoint or federation actions, or only the actions of one worker: ${NARROW_SESSION_PROFILES.map((p) => p.label).join(", ")}) with no self-revoke`
               : `Max ${maxDays} day${maxDays === 1 ? "" : "s"}`
           }
         >
