@@ -6,6 +6,7 @@ import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useMyAliases } from "@/hooks/useMyAliases";
 import { useTxAction } from "@/hooks/useTxAction";
 import ActionBanner from "@/components/ActionBanner";
+import Discussions from "@/components/forum/Discussions";
 import CopyableAddress from "@/components/CopyableAddress";
 import ErrorState from "@/components/ErrorState";
 import NumberInput from "@/components/NumberInput";
@@ -56,6 +57,7 @@ import {
   isTransferable,
   txFailure,
 } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   classId: string;
@@ -112,10 +114,10 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
     }
   }, [classId]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setLoading(true);
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!nextKey) return;
@@ -363,6 +365,12 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
 
       {!hidden && <CraftPanel cls={cls} params={params} mode="craft" onChanged={load} onOpenClass={onOpenClass} />}
       {isMarketable(cls) && !hidden && <CollectionOffers cls={cls} params={params} onChanged={load} />}
+
+      {/* Swarm threads about this class; its owner pins. An edition has many
+          holders and is discussed as its class. */}
+      {!hidden && (
+        <Discussions className="mt-4" subject={`artifact/class/${cls.id}`} managers={[cls.owner]} />
+      )}
 
       {editionsModel ? (
         <>

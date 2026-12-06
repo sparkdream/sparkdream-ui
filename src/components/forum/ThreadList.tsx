@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   listForumPostsByCategory,
   listForumPosts,
+  listForumPolls,
   getUserForumPosts,
   getForumPost,
   authorBondsByType,
@@ -16,12 +17,13 @@ import ScannedText from "@/components/content/ScannedText";
 import { bodyFormat, previewText } from "@/lib/contentScan/bodyFormat";
 import { useWallet } from "@/contexts/WalletContext";
 import type { ForumPost, PostFlag } from "@/types/forum";
-import { PostStatus, PostStatusValue, POST_STATUS_LABELS } from "@/types/forum";
+import { PostStatus, PostStatusValue, POST_STATUS_LABELS, ForumPollStatusValue } from "@/types/forum";
 import type { Category } from "@/types/commons";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useAuthorNames, matchesAuthor } from "@/hooks/useAuthorNames";
+import { deferEffect } from "@/lib/deferEffect";
 
 function statusBadge(status: string) {
   const colors: Record<string, string> = {
@@ -68,7 +70,7 @@ async function fetchPinned(categoryId: string): Promise<ForumPost[]> {
 const FORUM_AUTHOR_BOND = 8;
 
 interface ThreadListProps {
-  mode: "category" | "all" | "my-posts" | "top" | "bonded" | "flagged";
+  mode: "category" | "all" | "my-posts" | "top" | "bonded" | "flagged" | "polls";
   category?: Category | null;
   onSelectThread: (post: ForumPost) => void;
   tagFilter?: string | null;
@@ -103,6 +105,16 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
   // Flagged mode: post_id → its flag record, and the chosen order.
   const [flagInfo, setFlagInfo] = useState<Map<string, PostFlag>>(new Map());
   const [flagSort, setFlagSort] = useState<"weight" | "date">("weight");
+  // Thread roots that carry an open member poll, for the "Poll" badge. One
+  // list query for the page, best effort.
+  const [openPollIds, setOpenPollIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    listForumPolls(ForumPollStatusValue.OPEN, { limit: "200", reverse: true })
+      .then((r) => { if (live) setOpenPollIds(new Set((r.polls || []).map((p) => p.post_id))); })
+      .catch(() => { /* a node before v1.1.3 has no polls */ });
+    return () => { live = false; };
+  }, []);
 
   const fetchThreads = useCallback(async () => {
     try {
@@ -175,6 +187,19 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
         setFlagInfo(new Map(flags.map((f) => [f.post_id, f])));
         const fetched = await Promise.all(
           flags.map((f) => getForumPost(f.post_id).then((r) => r.post).catch(() => null))
+        );
+        posts = fetched.filter(
+          (p): p is ForumPost =>
+            !!p && p.status !== PostStatus.DELETED && p.status !== PostStatus.HIDDEN
+        );
+        nk = null;
+      } else if (mode === "polls") {
+        // Open member polls, newest first, then the threads they belong to.
+        // A poll's thread can be hidden while the poll is still open; those
+        // are left out like everywhere else in the public feeds.
+        const res = await listForumPolls(ForumPollStatusValue.OPEN, { limit: "100", reverse: true });
+        const fetched = await Promise.all(
+          (res.polls || []).map((p) => getForumPost(p.post_id).then((r) => r.post).catch(() => null))
         );
         posts = fetched.filter(
           (p): p is ForumPost =>
@@ -265,9 +290,9 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
     }
   }, [nextKey, loadingMore, mode, category, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchThreads();
-  }, [fetchThreads]);
+  }), [fetchThreads]);
 
   // Author names for the search, so a query matches the name a spark is shown
   // under as well as the address.
@@ -281,11 +306,11 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
   // A search only sees the pages loaded so far, so keep paging while one is
   // active (up to a cap) instead of waiting for "Load more". A failed page
   // stops the scan; the button retries it.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!query || !nextKey || loading || loadingMore || loadMoreFailed) return;
     if (threads.length >= SEARCH_SCAN_LIMIT) return;
     loadMore();
-  }, [query, nextKey, loading, loadingMore, loadMoreFailed, threads.length, loadMore]);
+  }), [query, nextKey, loading, loadingMore, loadMoreFailed, threads.length, loadMore]);
 
   if (loading) {
     return (
@@ -376,7 +401,9 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
             ? "Bonded sparks"
             : mode === "flagged"
               ? "Flagged sparks"
-              : "All sparks";
+              : mode === "polls"
+                ? "Open polls"
+                : "All sparks";
 
   return (
     <div>
@@ -416,7 +443,9 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
               ? "You have no sparks yet"
               : mode === "flagged"
                 ? "No flagged sparks"
-                : "No sparks found"}
+                : mode === "polls"
+                  ? "No open polls. Attach one to a new spark to ask members a question."
+                  : "No sparks found"}
           </p>
           {onCreate && !tagFilter && !trustAddresses && !query && (
             <button
@@ -479,6 +508,9 @@ export default function ThreadList({ mode, category, onSelectThread, tagFilter, 
                       )}
                       {post.locked && (
                         <span className="text-red-400">Locked</span>
+                      )}
+                      {openPollIds.has(post.post_id) && (
+                        <span className="text-blue-400" title="This spark has an open member poll">Poll</span>
                       )}
                       {bondAmounts.has(post.post_id) && (
                         <span

@@ -16,6 +16,7 @@ import { isMissingEndpoint } from "@/lib/errors";
 import { timeRemaining } from "@/lib/utils";
 import type { Listing } from "@/types/artifact";
 import { classTitle, formatCoin, shownToken, tokenRef, tokenTitle } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const PAGE = "30";
 
@@ -91,9 +92,9 @@ export default function MarketList({ mode, search, sort, onSelectToken }: Props)
     }
   }, [fetchPage, addLabels]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!nextKey) return;

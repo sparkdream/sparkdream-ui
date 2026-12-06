@@ -27,6 +27,7 @@ import RecoveryCodeSetup from "@/components/identity/RecoveryCodeSetup";
 import GiftDreamForm from "@/components/contribute/GiftDreamForm";
 import ActionBanner from "@/components/ActionBanner";
 import { useTxAction } from "@/hooks/useTxAction";
+import { deferEffect } from "@/lib/deferEffect";
 
 function statusColor(status: string): string {
   switch (status) {
@@ -69,9 +70,9 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
 
   // Auto-close the invite form once we learn the user isn't a member,
   // even if it was opened by `defaultShowForm`.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (isMember === false) setShowForm(false);
-  }, [isMember]);
+  }), [isMember]);
 
   // Invite form
   const [formInvitee, setFormInvitee] = useState("");
@@ -100,7 +101,7 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
   const { tags: availableTags, loading: loadingTags, refresh: refreshTags } = useTagRegistry();
   const canCreateTags = useCanCreateTags(address);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address || !canInvite) {
       setRequiredStake(null);
       return;
@@ -116,15 +117,15 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
     return () => {
       cancelled = true;
     };
-  }, [address, canInvite]);
+  }), [address, canInvite]);
 
   // Pre-fill stake with the chain minimum when the form is opened with an
   // empty field. Don't overwrite once the user has typed something.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (showForm && requiredStake && formStake === "") {
       setFormStake(formatDream(requiredStake.required_stake));
     }
-  }, [showForm, requiredStake, formStake]);
+  }), [showForm, requiredStake, formStake]);
 
   const fetchInvitations = useCallback(async () => {
     if (!address) return;
@@ -186,9 +187,9 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
     }
   }, [address, sentNextKey, loadingMore]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchInvitations();
-  }, [fetchInvitations]);
+  }), [fetchInvitations]);
 
   const handleInvite = async () => {
     if (!address || !formInvitee.trim() || !formStake || parseFloat(formStake) <= 0 || isNaN(parseFloat(formStake))) return;

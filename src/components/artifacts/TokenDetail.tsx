@@ -6,6 +6,7 @@ import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useMyAliases } from "@/hooks/useMyAliases";
 import { useTxAction } from "@/hooks/useTxAction";
 import ActionBanner from "@/components/ActionBanner";
+import Discussions from "@/components/forum/Discussions";
 import CopyableAddress from "@/components/CopyableAddress";
 import ErrorState from "@/components/ErrorState";
 import { ArtifactMsgTypeUrls } from "@/lib/tx";
@@ -81,6 +82,8 @@ import {
   validateMetadataForm,
   type MetadataForm,
 } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 interface Props {
   classId: string;
@@ -95,6 +98,9 @@ type Section = "transfer" | "list" | "edit" | "burn" | "revoke";
 
 export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onOpenToken }: Props) {
   const { address, signAndBroadcast } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { config } = useChainConfig();
   const { isMine } = useMyAliases();
   const { pending, error: txError, clearError, setError: setTxError, run } = useTxAction();
@@ -135,10 +141,10 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
     }
   }, [classId, tokenId]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setLoading(true);
     load();
-  }, [load]);
+  }), [load]);
 
   if (loading) {
     return (
@@ -306,7 +312,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
   const revealDeadline = Number(cls.reveal?.deadline || 0);
   const revealOverdue =
     revealDeadline > 0 &&
-    Date.now() / 1000 > revealDeadline &&
+    clockNow > revealDeadline &&
     ((cls.reveal?.kind === RevealKind.BLIND_METADATA && !!t.unrevealed) ||
       (cls.reveal?.kind === RevealKind.GENERATIVE_SEED && (!cls.reveal.revealed_at || cls.reveal.revealed_at === "0")));
   const md = shown.metadata;
@@ -479,6 +485,16 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
       {isMarketable(cls) && !auction && <TokenOffers view={view} params={params} isHolder={isHolder} onChanged={load} />}
 
       <ActionBanner message={txError} onDismiss={clearError} className="mt-3" />
+
+      {/* Swarm threads about this token. The right to pin follows the token:
+          it belongs to the current holder. */}
+      {!tokenHidden && !classHidden && (
+        <Discussions
+          className="mt-4"
+          subject={`artifact/token/${classId}/${tokenId}`}
+          managers={[t.owner]}
+        />
+      )}
 
       {(isHolder || isMinter) && (expiring || (cls.flags?.redeemable && !redeemed && isMinter)) && (
         <div className="sd-hull-tile mt-4 space-y-2 rounded-xl p-4">

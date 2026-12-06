@@ -20,6 +20,7 @@ import NumberInput from "@/components/NumberInput";
 import CopyableAddress from "@/components/CopyableAddress";
 import { OPERATOR_STATUS_LABELS, type Operator, type ServiceTypeConfig } from "@/types/service";
 import type { Group } from "@/types/commons";
+import { deferEffect } from "@/lib/deferEffect";
 
 // The committee that answers for the chain's own infrastructure: it resolves
 // a report against an archiver (a wrong copy reported by a member, or a
@@ -93,14 +94,14 @@ export default function ArchiverOperatorPanel({ onChanged }: { onChanged?: () =>
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   // A group executes only the messages on its list, and a controller answers
   // a report with MsgResolveReport: under a group without it, every report
   // against the archiver would only time out.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setCanResolve(null);
     if (!controller) return;
     let stale = false;
@@ -115,7 +116,7 @@ export default function ArchiverOperatorPanel({ onChanged }: { onChanged?: () =>
     return () => {
       stale = true;
     };
-  }, [controller]);
+  }), [controller]);
 
   const published = useMemo(() => (operator ? parseArchiverMetadata(operator.metadata) : null), [operator]);
   const groupName = (addr: string) => groups.find((g) => g.policy_address === addr)?.index;

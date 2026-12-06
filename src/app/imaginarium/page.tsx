@@ -34,6 +34,7 @@ import ErrorState from "@/components/ErrorState";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { isAnonymousAddress } from "@/lib/shield";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 type SortOption = "newest" | "oldest";
 type FilterOption = "my-posts" | "members" | "all";
@@ -44,6 +45,8 @@ const BLOG_AUTHOR_BOND = 7;
 // How many dreams a search will page in on its own before leaving the rest
 // to scrolling.
 const SEARCH_SCAN_LIMIT = 500;
+// Pages with nothing to show that one feed load reads past before it stops.
+const EMPTY_PAGE_SKIPS = 5;
 
 // Ordered high→low as rendered. `rank` is used for "this level and above" filtering.
 const TRUST_LEVELS: { key: string; label: string; cls: string; value: string; rank: number }[] = [
@@ -84,9 +87,9 @@ function ImaginariumPageInner() {
   const postParam = searchParams.get("post");
   const urlPostId = postParam && /^\d+$/.test(postParam) ? postParam : null;
   const [selectedPostId, setSelectedPostId] = useState<string | null>(urlPostId);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setSelectedPostId(urlPostId);
-  }, [urlPostId]);
+  }), [urlPostId]);
   const { connected, address, sessionActive, activeSession } = useWallet();
   const { isMine } = useMyAliases();
   const [posts, setPosts] = useState<Post[]>([]);
@@ -119,9 +122,9 @@ function ImaginariumPageInner() {
   const writeParam = searchParams.get("write") === "1";
   const copyParam = searchParams.get("copy");
   const fromCopy = writeParam && copyParam && /^\d+$/.test(copyParam) ? copyParam : undefined;
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (writeParam) setShowCreate(true);
-  }, [writeParam]);
+  }), [writeParam]);
   // The params are taken off once they have done their work. Left in the
   // address, a later link to `?write=1` would change nothing and not open the
   // form, and `copy` would add its image again to every new dream. Written
@@ -189,14 +192,14 @@ function ImaginariumPageInner() {
 
   useSearchShortcut(searchRef);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     const saved = localStorage.getItem("imaginarium-filter");
     if (saved === "my-posts" || saved === "members" || saved === "all") {
       if (saved === "my-posts" && !connected) setFilter("members");
       else setFilter(saved);
     }
     setFilterRestored(true);
-  }, [connected]);
+  }), [connected]);
 
   useEffect(() => {
     if (filterRestored) localStorage.setItem("imaginarium-filter", filter);
@@ -226,33 +229,53 @@ function ImaginariumPageInner() {
     return addrs;
   }, [trustFilter, memberRanks]);
 
+  // The page key being fetched, so two triggers for the same page (scroll,
+  // search scan, the still-in-view check) append it once.
+  const pagingRef = useRef<string | null>(null);
   const fetchPosts = useCallback(async (paginationKey?: string) => {
+    if (paginationKey) {
+      if (pagingRef.current === paginationKey) return;
+      pagingRef.current = paginationKey;
+    }
     try {
       setLoading(true);
-      const res = await listPosts({
-        limit: "20",
-        countTotal: true,
-        reverse: true,
-        ...(paginationKey ? { key: paginationKey } : {}),
-      });
-      // Public feed: exclude deleted and moderation-hidden dreams. Authors find
-      // their own hidden dreams under "My posts".
-      const active = (res.post || []).filter(
-        (p) => p.status !== PostStatus.DELETED && p.status !== PostStatus.HIDDEN
-      );
+      // Profile bios are members' own pages, not dreams for the feed: the
+      // chain leaves them out (exclude_profile_bios), and the profile_bio
+      // check covers a node or snapshot that ignores the parameter. The
+      // chain filters after cutting the page, so a page can come back empty
+      // while more follow: keep going on next_key until one has something
+      // to show (a few pages at most per call).
+      let key = paginationKey;
+      let active: Post[] = [];
+      let next: string | null = null;
+      for (let page = 0; page < EMPTY_PAGE_SKIPS; page++) {
+        const res = await listPosts(
+          { limit: "20", countTotal: true, reverse: true, ...(key ? { key } : {}) },
+          { excludeProfileBios: true }
+        );
+        // Public feed: exclude deleted and moderation-hidden dreams. Authors
+        // find their own hidden dreams under "My posts".
+        active = (res.post || []).filter(
+          (p) => p.status !== PostStatus.DELETED && p.status !== PostStatus.HIDDEN && !p.profile_bio
+        );
+        next = res.pagination?.next_key || null;
+        if (active.length > 0 || !next) break;
+        key = next;
+      }
       setPosts((prev) => (paginationKey ? [...prev, ...active] : active));
-      setNextKey(res.pagination?.next_key || null);
+      setNextKey(next);
       setError(null);
     } catch (err) {
       setError(err);
     } finally {
+      if (paginationKey && pagingRef.current === paginationKey) pagingRef.current = null;
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchPosts();
-  }, [fetchPosts]);
+  }), [fetchPosts]);
 
   // Pinned dreams come from the chain's pinned post index, so a pin shows
   // however far back its dream sits in the feed. Reloaded each time the list
@@ -313,7 +336,7 @@ function ImaginariumPageInner() {
         setBondedPosts(
           fetched.filter(
             (p): p is Post =>
-              !!p && p.status !== PostStatus.DELETED && p.status !== PostStatus.HIDDEN
+              !!p && p.status !== PostStatus.DELETED && p.status !== PostStatus.HIDDEN && !p.profile_bio
           )
         );
       } catch {
@@ -348,6 +371,20 @@ function ImaginariumPageInner() {
     return () => obs.disconnect();
   }, [fetchPosts]);
 
+  // The chain filters a page after cutting it (hidden dreams, profile bios),
+  // so one can come back short or empty while more follow. The observer only
+  // fires when the sentinel crosses into view, so if it is still in view once
+  // a page has landed, ask for the next one here.
+  useEffect(() => deferEffect(() => {
+    if (loading || error || !nextKey || bondedOnly) return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    const { top, bottom } = el.getBoundingClientRect();
+    // A sentinel that is not laid out (list hidden) reports an empty rect.
+    if (top === 0 && bottom === 0) return;
+    if (top <= window.innerHeight + 200) fetchPosts(nextKey);
+  }), [loading, error, nextKey, bondedOnly, posts.length, fetchPosts]);
+
   // Author names for the search box, so a query matches the name a dream is
   // shown under as well as the address.
   const searching = searchQuery.trim() !== "";
@@ -359,11 +396,11 @@ function ImaginariumPageInner() {
 
   // A search only sees the pages loaded so far, so keep paging while one is
   // active (up to a cap) instead of waiting for the reader to scroll.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!searching || bondedOnly || !nextKey || loading || error) return;
     if (posts.length >= SEARCH_SCAN_LIMIT) return;
     fetchPosts(nextKey);
-  }, [searching, bondedOnly, nextKey, loading, error, posts.length, fetchPosts]);
+  }), [searching, bondedOnly, nextKey, loading, error, posts.length, fetchPosts]);
 
   const filteredAndSorted = useMemo(() => {
     let result = feedBase;

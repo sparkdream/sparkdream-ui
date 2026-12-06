@@ -13,6 +13,7 @@ import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import Link from "next/link";
+import { deferEffect } from "@/lib/deferEffect";
 
 function trustLevelColor(level: string): string {
   switch (level) {
@@ -180,9 +181,9 @@ export default function MemberProfile() {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchMember();
-  }, [fetchMember]);
+  }), [fetchMember]);
 
   if (loading) {
     return (

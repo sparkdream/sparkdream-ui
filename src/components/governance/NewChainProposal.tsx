@@ -14,6 +14,7 @@ import ForceMigrationBatch, { useForceBatchChecks } from "./ForceMigrationBatch"
 import { MAX_PROPOSAL_MESSAGES, emptyForceRow, filledForceRows, type ForceRow } from "@/lib/forceMigrationBatch";
 import NumberInput from "@/components/NumberInput";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
+import { deferEffect } from "@/lib/deferEffect";
 
 type ChainProposalType =
   | "general"
@@ -329,7 +330,7 @@ export default function NewChainProposal({
   // Pull the pending upgrade plan when the user picks "Cancel Upgrade".
   // We don't cache across switches — the user may have been sitting on the
   // form long enough that a new upgrade got scheduled (or executed).
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (type !== "cancel-upgrade") return;
     let cancelled = false;
     setPendingPlanLoading(true);
@@ -346,7 +347,7 @@ export default function NewChainProposal({
         if (!cancelled) setPendingPlanLoading(false);
       });
     return () => { cancelled = true; };
-  }, [type]);
+  }), [type]);
 
   const addMemberRow = (
     list: { address: string; weight: string }[],

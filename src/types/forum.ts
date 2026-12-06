@@ -41,6 +41,12 @@ export interface ForumPost {
   media_rules_version?: number;
   /** sha256 of content as stored; bytes, base64 in LCD JSON. */
   body_hash?: string;
+  /** What a thread is about, as content references such as
+   * "rep/initiative/5" (thread roots only, at most 3; chain v1.1.3). */
+  subjects?: string[];
+  /** Block time of the last MsgSetThreadSubjects; "0" or absent when the
+   * subjects are those the thread was created with. */
+  subjects_updated_at?: string;
 }
 
 export interface ThreadMetadata {
@@ -558,17 +564,6 @@ export interface ForumParams {
   // its per-address daily cap (chain v1.0.12). Separate gate from pinning.
   make_permanent_min_trust_level: number;
   max_make_permanent_per_day: string;
-  // Post conviction-staking config (chain commit 681ff73). min_post_conviction_stake
-  // is the floor DREAM (uDREAM math.Int) to open a stake; post_conviction_lock_seconds
-  // is how long the lock is held before MsgReleasePostConviction is allowed.
-  min_post_conviction_stake: string;
-  post_conviction_lock_seconds: string;
-  // Rep streamed to the author per whole DREAM per DAY (despite the name),
-  // split evenly across the post's tags; LegacyDec string. "0" disables accrual.
-  post_conviction_stream_rate_per_block?: string;
-  // Per-(author, tag, UTC day) ceiling on that rep, shared by every stake on
-  // the author's sparks; LegacyDec string, "0" = unlimited.
-  max_forum_rep_per_tag_per_epoch?: string;
   // Sentinel moderation rate caps + per-action slash (chain commit ca0508c).
   // Operations-Committee tunable. A stored "0" means unset → the chain falls
   // back to its compile-time default (shown in parens), so existing chains keep
@@ -601,6 +596,9 @@ export interface ForumParams {
   // semantics as the blog params of the same names. Optional: absent on
   // chains before content scanning, and proto3 JSON omits a zero trust level.
   media_min_trust_level?: number;
+  /** Trust level (0-4) an active member needs to open a member poll (chain
+   * v1.1.3). proto3 JSON omits 0. */
+  poll_min_trust_level?: number;
   /** micro-DREAM math.Int; "0" disables the bond path. */
   media_author_bond_min?: string;
   /** bond-denom (uspark) math.Int, burned on every media write. */
@@ -641,22 +639,96 @@ export interface MemberStandingResponse {
   trust_tier: string;
 }
 
-// A member's DREAM lock backing a post's author. Mirrors the forum
-// PostConvictionStake proto (chain query added in sparkdreamjs 0.0.20).
-export interface PostConvictionStake {
-  id: string;
-  staker: string;
+// ── Member polls (chain v1.1.3, docs/x-forum-spec.md §18) ─────────────
+// A non-binding, single-choice poll attached to a thread root and keyed by
+// the root's post_id. The root's content is the question.
+
+export const ForumPollStatus = {
+  OPEN: "POLL_STATUS_OPEN",
+  CLOSED: "POLL_STATUS_CLOSED",
+  CANCELLED: "POLL_STATUS_CANCELLED",
+} as const;
+
+// PollStatus numbers, for the `status` query parameter of the polls list.
+export const ForumPollStatusValue = {
+  OPEN: "1",
+  CLOSED: "2",
+  CANCELLED: "3",
+} as const;
+
+export interface ForumPoll {
   post_id: string;
-  amount: string; // uDREAM (math.Int)
-  staked_at: string;
-  unlocks_at: string;
-  accrued_rep_per_tag?: Record<string, string>;
-  last_accrual_at: string;
-  released: boolean;
+  creator: string;
+  /** Returned as "" each while the root is hidden. */
+  options: string[];
+  /** Audience: active members at this trust level (0-4) or above. proto3
+   * JSON omits 0 (every member). */
+  min_trust_level?: number;
+  secret_ballot?: boolean;
+  opened_at: string;
+  /** Unix seconds; fixed at opening. */
+  deadline: string;
+  status: string;
+  tallies?: string[];
+  total_votes?: string;
+  closed_at?: string;
 }
 
-export interface PostConvictionStakesResponse {
-  stakes: PostConvictionStake[];
-  pagination: Pagination;
+export interface ForumPollVote {
+  post_id: string;
+  voter: string;
+  /** Index into the poll's options (omitted by the LCD when 0). */
+  option?: string;
 }
 
+export interface ForumPollResponse {
+  poll: ForumPoll;
+}
+
+export interface ForumPollsResponse {
+  polls: ForumPoll[];
+  pagination?: Pagination;
+}
+
+export interface ForumPollVotesResponse {
+  votes: ForumPollVote[];
+  pagination?: Pagination;
+}
+
+export interface ForumPollVoteResponse {
+  vote: ForumPollVote;
+}
+
+// Compiled poll bounds on live networks (x/forum/types/polls.go).
+export const FORUM_POLL_MIN_OPTIONS = 2;
+export const FORUM_POLL_MAX_OPTIONS = 10;
+export const FORUM_POLL_OPTION_MAX_BYTES = 100;
+export const FORUM_POLL_MIN_DURATION_SECONDS = 3600;
+export const FORUM_POLL_MAX_DURATION_SECONDS = 30 * 86400;
+
+// ── Discussion subjects (chain v1.1.3, docs/x-forum-spec.md §19) ──────
+
+export const MAX_THREAD_SUBJECTS = 3;
+export const MAX_DISCUSSION_PINS = 5;
+
+/** One thread in a subject's discussion list. */
+export interface DiscussionThread {
+  post_id: string;
+  category_id?: string;
+  author: string;
+  created_at: string;
+  /** When the author last re-pointed the thread ("0"/absent: never). */
+  subjects_updated_at?: string;
+  pinned?: boolean;
+  /** The thread's author manages the subject. */
+  by_manager?: boolean;
+  has_poll?: boolean;
+}
+
+export interface DiscussionsResponse {
+  /** Pins that count, oldest first; always complete. */
+  pinned?: DiscussionThread[];
+  /** One page of every live thread about the subject, pinned included. */
+  threads?: DiscussionThread[];
+  pagination?: Pagination;
+}

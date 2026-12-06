@@ -13,6 +13,7 @@ import type { BondedRole } from "@/types/rep";
 import type { CuratorActivity } from "@/types/collect";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
+import { deferEffect } from "@/lib/deferEffect";
 
 const CURATOR_ROLE = RoleType.COLLECT_CURATOR;
 
@@ -78,9 +79,9 @@ export default function CuratorList() {
     }
   }, [nextKey, loadingMore]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchCurators();
-  }, [fetchCurators]);
+  }), [fetchCurators]);
 
   const loadActivity = useCallback(async (address: string) => {
     if (activity[address]) return;

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getBondedRole, getForumParams } from "@/lib/api";
 import { RoleType, BondedRoleStatus } from "@/types/rep";
 import type { BondedRole } from "@/types/rep";
+import { deferEffect } from "@/lib/deferEffect";
 
 /**
  * Returns whether `address` is a content sentinel currently eligible to
@@ -23,7 +24,7 @@ export function useIsEligibleSentinel(address: string | null | undefined): boole
   const [sentinelBond, setSentinelBond] = useState<BondedRole | null>(null);
   const [minSentinelBond, setMinSentinelBond] = useState<string | null>(null);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address) {
       setSentinelBond(null);
       return;
@@ -39,7 +40,7 @@ export function useIsEligibleSentinel(address: string | null | undefined): boole
     return () => {
       cancelled = true;
     };
-  }, [address]);
+  }), [address]);
 
   // min_sentinel_bond is a chain param needed to evaluate an UNBONDING
   // sentinel's staying bond; fetch it once.

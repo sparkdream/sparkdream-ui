@@ -7,7 +7,7 @@ import {
 } from "@/lib/api";
 import { defaults } from "@/lib/chain";
 import { buildRssFeed, type FeedItem } from "@/lib/rss";
-import { PostStatus } from "@/types/blog";
+import { PostStatus, type Post } from "@/types/blog";
 import { serverRecordVerdict } from "@/lib/contentScan/feedIndex";
 import { base64HashToHex, mediaFlags } from "@/lib/contentScan/protocol";
 
@@ -21,6 +21,25 @@ function truncate(s: string, n: number): string {
   return s.slice(0, n - 1).trimEnd() + "…";
 }
 
+// The newest dreams, without members' profile bios. The chain drops bios
+// (and hidden dreams) after it cuts each page, so a page can come back short
+// or empty while more follow: read on by next_key, a few pages at most.
+async function listFeedPosts(): Promise<Post[]> {
+  const posts: Post[] = [];
+  let key: string | undefined;
+  for (let page = 0; page < 3 && posts.length < 30; page++) {
+    const res = await listPosts(
+      { limit: "30", reverse: true, ...(key ? { key } : {}) },
+      { excludeProfileBios: true }
+    );
+    // The profile_bio check covers a node that ignores the parameter.
+    posts.push(...(res.post || []).filter((p) => !p.profile_bio));
+    key = res.pagination?.next_key || undefined;
+    if (!key) break;
+  }
+  return posts.slice(0, 30);
+}
+
 export async function GET(request: NextRequest) {
   const origin = request.nextUrl.origin;
   const feedUrl = `${origin}/feed.xml`;
@@ -28,7 +47,7 @@ export async function GET(request: NextRequest) {
   // Fetch the four streams in parallel; each is best-effort so a single
   // slow/down endpoint doesn't black out the feed.
   const [postsRes, govRes, marketsRes, contribRes] = await Promise.all([
-    listPosts({ limit: "30", reverse: true }).catch(() => null),
+    listFeedPosts().catch(() => null),
     listGovProposals(undefined, { limit: "20", reverse: true }).catch(() => null),
     listFutarchyMarkets({ limit: "20", reverse: true }).catch(() => null),
     listContributions({ limit: "20", reverse: true }).catch(() => null),
@@ -39,7 +58,7 @@ export async function GET(request: NextRequest) {
   // Scanner verdicts (docs/content-scanning.md §6): a removed or held dream
   // stays out of the feed. A media-labelled body is withheld by the chain
   // (""), and the feed never fetches it, so those items carry no description.
-  const posts = postsRes?.post || [];
+  const posts = postsRes || [];
   const verdicts = await Promise.all(
     posts.map((p) => serverRecordVerdict(`blog/post/${p.id}`, base64HashToHex(p.body_hash) || undefined))
   );

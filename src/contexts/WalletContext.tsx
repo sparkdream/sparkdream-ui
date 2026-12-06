@@ -5,6 +5,7 @@ import { useChainConfig } from "./ChainConfigContext";
 import type { Session } from "@/types/session";
 import { getCommonsParams, getSessionsByGrantee, isArchiveModeActive } from "@/lib/api";
 import { CommonsMsgTypeUrls, SESSION_FORBIDDEN_TYPES, SessionMsgTypeUrls } from "@/lib/tx";
+import { deferEffect } from "@/lib/deferEffect";
 
 /**
  * Phases a tx walks through, in order. Callers pass `onPhase` to drive UI
@@ -767,7 +768,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [rawAddress]);
 
   // Auto-reconnect on page load if previously connected
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (typeof window !== "undefined" && window.keplr && localStorage.getItem("wallet_connected")) {
       needsSessionRestore.current = !!localStorage.getItem("session_granter");
       connect()
@@ -792,7 +793,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     } else {
       setReady(true);
     }
-  }, [connect]);
+  }), [connect]);
 
   // Listen for Keplr account changes
   useEffect(() => {

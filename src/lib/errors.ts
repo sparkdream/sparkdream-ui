@@ -100,6 +100,9 @@ export function errorMessage(err: unknown): string {
 // human reason (e.g. "project creator cannot self-assign initiatives").
 export function txErrorMessage(err: unknown, fallback: string): string {
   const raw = err instanceof Error ? err.message : String(err);
+  // A chain error we have copy for reads better than the stripped raw log.
+  const known = describeTxError(raw);
+  if (known && known !== raw) return known;
   const reason = raw
     .replace(/^Transaction failed:\s*/, "")
     .replace(/^failed to execute message; message index: \d+:\s*/, "")
@@ -303,6 +306,66 @@ const TX_ERRORS: TxErrorEntry[] = [
     describe: () =>
       "This would go past a bounty limit: the initiative's cap, your funding allowance this epoch, or the number of contributions.",
   },
+  // x/season profile pointers (MsgSetProfile): each pointer is checked
+  // against the module that owns the content when it is set.
+  {
+    codespace: "season",
+    code: 1269,
+    registered: "the bio must be a live blog post of your own",
+    describe: () => "That dream can't be your bio. It has to be a published dream of your own that isn't hidden or deleted.",
+  },
+  {
+    codespace: "season",
+    code: 1270,
+    registered: "the links must be a live public collection of your own without collaborators",
+    describe: () =>
+      "That collection can't be your links. It has to be an active, public collection you own, not encrypted and with no collaborators.",
+  },
+  {
+    codespace: "season",
+    code: 1271,
+    registered: "the avatar must be a visible token you own in a single-token class",
+    describe: () => "That token can't be your avatar. It has to be a visible token you own, from a class of single tokens.",
+  },
+  // The same text is registered by x/commons polls, so the copy fits both.
+  {
+    codespace: "forum",
+    code: 2301,
+    registered: "invalid poll",
+    describe: (reason) =>
+      `The poll isn't valid${reason ? ` (${reason})` : ""}. Check its options and duration. A secret poll can't run longer than this network allows.`,
+  },
+  // x/rep projects, admins and offers (chain v1.1.3) and x/forum member polls
+  // and discussion subjects. Matched by code or by the registered text; a few
+  // poll texts are shared with x/commons polls, where the copy holds too.
+  ...([
+    ["rep", 2443, "amendment changes nothing", "Nothing would change. Pick a different council or category."],
+    ["rep", 2444, "project was already re-pointed at another council the maximum number of times", "This project has already changed council as many times as it may."],
+    ["rep", 2445, "initiative is offered to another member until the offer lapses", "This initiative is reserved for another member until their offer lapses."],
+    ["rep", 2446, "project admins must be at most 5 distinct active members other than the creator", "Admins must be at most 5 different active members, not counting the creator."],
+    ["rep", 2447, "signer is neither an admin of the project nor invited to be one", "You are not an admin of this project and have no invitation to it."],
+    ["rep", 2448, "member is assigned to an open initiative of the project", "That member is assigned to open work of this project. An admin seat can't be taken or left until the work is finished or released."],
+    ["rep", 2449, "the project creator is an active member", "The project's creator is an active member, so only they name its admins."],
+    ["forum", 2302, "trust level too low for this poll action", "Your trust level is too low for this poll."],
+    ["forum", 2303, "too many open polls", "You already have the maximum number of open polls. Wait for one to close."],
+    ["forum", 2304, "poll opening limit reached for today", "You've opened as many polls as you may today. Try again tomorrow."],
+    ["forum", 2305, "poll is not open for voting", "This poll isn't open for voting right now."],
+    ["forum", 2307, "already voted on this poll", "You've already voted on this poll. A vote is final."],
+    ["forum", 2310, "poll already has votes", "The poll has votes, so this can't be changed any more."],
+    ["forum", 2311, "the thread's poll is still open", "Not while the poll is open."],
+    ["forum", 2601, "discussion subject not found or not visible", "One of those subjects doesn't exist or isn't visible. Check the kind and the id."],
+    ["forum", 2603, "subjects cannot be set here", "Subjects can't be changed on this spark."],
+    ["forum", 2605, "signer does not manage the subject", "Only someone who manages that content can pin its discussions."],
+    ["forum", 2606, "the thread is not a live discussion of the subject", "That spark is no longer a live discussion of this content."],
+    ["forum", 2608, "the subject's pinned list is full", "The pinned list is full. Unpin a spark first."],
+  ] as const).map(
+    ([codespace, code, registered, copy]): TxErrorEntry => ({
+      codespace,
+      code,
+      registered,
+      describe: () => copy,
+    })
+  ),
   // x/artifact (x/artifact/types/errors.go). Only codes whose registered
   // message is distinctive enough to match by text are listed.
   ...([

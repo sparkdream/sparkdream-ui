@@ -61,6 +61,7 @@ import {
   validateMetadataForm,
   type MetadataForm,
 } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   classId: string;
@@ -110,9 +111,9 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
     }
   }, [classId, editionId, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const { pending, error, clearError, setError, send } = useArtifactTx(load);
 

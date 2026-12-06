@@ -23,6 +23,9 @@ export interface Post {
   initiative_id: string;
   conviction_sustained: boolean;
   tags?: string[];
+  /** True while the creator's x/season profile names this post as their bio
+   * (chain v1.1.3). Feeds leave these out with exclude_profile_bios. */
+  profile_bio?: boolean;
   // Media labels (docs/content-scanning.md §3.3), chain-computed. Optional:
   // absent on older chains. When media_flags != 0, list/show queries return
   // body as "" and the full body comes from post_body (lib/contentScan).

@@ -32,6 +32,7 @@ import { useMyAliases } from "@/hooks/useMyAliases";
 import CopyableAddress from "@/components/CopyableAddress";
 import ErrorState from "@/components/ErrorState";
 import MemberAvatar, { memberHref } from "@/components/MemberAvatar";
+import ProfileShowcase from "@/components/profile/ProfileShowcase";
 import type { Initiative, InitiativesByAssigneeResponse, RepMember, RepStake, StakesByStakerResponse } from "@/types/rep";
 import {
   BONDED_ROLE_STATUS_LABELS,
@@ -291,7 +292,7 @@ function MemberView({ address }: { address: string }) {
   // The chain answers an address the member moved away from with the moved record.
   const movedTo = m && m.address !== address ? m.address : null;
 
-  const displayName = s?.profile.display_name || resolvedName || (s?.profile.username ? `@${s.profile.username}` : "");
+  const displayName = s?.profile.display_name || resolvedName || "";
   const delegated =
     delegations.state === "ok"
       ? delegations.data.rows.reduce((sum, d) => sum + BigInt(d.balance.amount), BigInt(0)).toString()
@@ -336,9 +337,6 @@ function MemberView({ address }: { address: string }) {
             <MemberAvatar address={address} size="lg" noLink />
             <div className="min-w-0">
               <p className="truncate text-lg font-semibold text-white">{displayName || "Unnamed"}</p>
-              {s?.profile.username && displayName !== `@${s.profile.username}` && (
-                <p className="text-xs text-zinc-500">@{s.profile.username}</p>
-              )}
               {s?.title && (
                 <p className="text-xs" style={{ color: "var(--violet-hi)" }}>
                   ◆ {s.title}
@@ -376,7 +374,7 @@ function MemberView({ address }: { address: string }) {
         </div>
         {mine && (
           <p className="mt-4 border-t border-zinc-800 pt-3 text-xs text-zinc-500">
-            This is you. Edit your name and title on{" "}
+            This is you. Edit your name, title, bio, links and avatar on{" "}
             <Link href="/season" className="text-indigo-400 hover:text-indigo-300">
               Season
             </Link>
@@ -404,6 +402,9 @@ function MemberView({ address }: { address: string }) {
           />
         )}
       </div>
+
+      {/* Bio and links the profile points at (x/season profile pointers). */}
+      <ProfileShowcase address={address} />
 
       {/* Balances */}
       <div className="rounded-xl sd-hull-tile p-5">

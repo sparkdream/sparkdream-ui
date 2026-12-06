@@ -16,6 +16,7 @@ import {
   type BondedRole,
   type BondedRoleConfig,
 } from "@/types/rep";
+import { deferEffect } from "@/lib/deferEffect";
 
 const VERIFIER_ROLE = RoleType.FEDERATION_VERIFIER;
 
@@ -77,9 +78,9 @@ export default function VerifierBondPanel({ onChanged }: { onChanged?: () => voi
     setConfig(configRes);
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   if (!connected || !address) return null;
 

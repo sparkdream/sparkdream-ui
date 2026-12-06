@@ -13,6 +13,12 @@ import { AddressInput, ConsentNotice, Field, FormActions, FormShell, INPUT_CLASS
 
 const DAY = 86_400;
 
+// When a grant made now expires, `seconds` from the moment of signing. Read
+// in the submit handler, never while rendering.
+function expiryFromNow(seconds: number): Date {
+  return new Date(Date.now() + seconds * 1000);
+}
+
 export default function SessionKeyForm({
   params,
   allowedTypes,
@@ -103,7 +109,7 @@ export default function SessionKeyForm({
             granter: signerAddress ?? "",
             grantee: resolved.address ?? "",
             // A minute short of the cap so a late block can't push it over.
-            expiresAt: new Date(Date.now() + (d * DAY - 60) * 1000),
+            expiresAt: expiryFromNow(d * DAY - 60),
             note,
           },
           {

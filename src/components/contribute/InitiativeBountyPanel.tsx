@@ -11,11 +11,14 @@ import BlockEta from "@/components/BlockEta";
 import type { Initiative, InitiativeBountyResponse } from "@/types/rep";
 import { InitiativeStatus } from "@/types/rep";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   initiative: Initiative;
   /** The parent project's creator, who is barred from funding the bounty. */
   projectCreator?: string;
+  /** The parent project's admins: insiders, barred like the creator. */
+  projectAdmins?: string[];
   /** Re-reads the initiative list after a bounty change. */
   onChanged: () => void;
 }
@@ -83,7 +86,7 @@ const FUNDABLE = new Set<string>([InitiativeStatus.OPEN, InitiativeStatus.ASSIGN
  * Renders nothing on a node without the query (older than the commit), and
  * nothing on an initiative that holds no bounty and can no longer take one.
  */
-export default function InitiativeBountyPanel({ initiative, projectCreator, onChanged }: Props) {
+export default function InitiativeBountyPanel({ initiative, projectCreator, projectAdmins, onChanged }: Props) {
   const dream = useDreamDenom();
   const { address, signAndBroadcast } = useWallet();
   const { isMine } = useMyAliases();
@@ -138,9 +141,9 @@ export default function InitiativeBountyPanel({ initiative, projectCreator, onCh
     setLoading(false);
   }, [id, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const refresh = async () => {
     await load();
@@ -174,7 +177,7 @@ export default function InitiativeBountyPanel({ initiative, projectCreator, onCh
   const fundable = FUNDABLE.has(initiative.status);
   const affiliated =
     !!address &&
-    [initiative.assignee, initiative.apprentice, initiative.creator, projectCreator].some(
+    [initiative.assignee, initiative.creator, projectCreator, ...(projectAdmins || [])].some(
       (a) => isMine(a),
     );
   const canFund = !!address && fundable && !affiliated && !disabled && !contributionsFull && room !== ZERO;
@@ -287,7 +290,7 @@ export default function InitiativeBountyPanel({ initiative, projectCreator, onCh
         <div className="mt-2">
           {affiliated ? (
             <p className="text-xs text-zinc-500">
-              The assignee, apprentice, initiative creator and project creator can&apos;t fund this bounty.
+              The assignee, the initiative creator, and the project&apos;s creator and admins can&apos;t fund this bounty.
             </p>
           ) : disabled ? null : contributionsFull ? (
             <p className="text-xs text-zinc-500">This bounty has reached its limit of contributions.</p>

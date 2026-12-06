@@ -18,6 +18,7 @@ import CopyableAddress from "./CopyableAddress";
 import NumberInput from "./NumberInput";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 // StakeTargetType numeric value for x/blog author bonds (Imaginarium posts).
 const BLOG_AUTHOR_BOND = 7;
@@ -78,9 +79,9 @@ export default function AuthorBondPanel({
     }
   }, [postId, targetType]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   useEffect(() => {
     getRepParams()

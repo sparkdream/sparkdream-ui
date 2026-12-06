@@ -115,6 +115,17 @@ export const RepMsgTypeUrls = {
   ProposeProject: "/sparkdream.rep.v1.MsgProposeProject",
   ApproveProjectBudget: "/sparkdream.rep.v1.MsgApproveProjectBudget",
   CancelProject: "/sparkdream.rep.v1.MsgCancelProject",
+  // Chain v1.1.3. AmendProject: the creator re-points a PROPOSED project at
+  // another council or changes its category. UpdateProject: the creator or
+  // an admin replaces the text (every field is written as sent).
+  // SetProjectAdmins sends the whole wanted list; a new name is invited and
+  // takes the seat with AcceptProjectAdmin, ResignProjectAdmin steps down or
+  // declines. None is on the session allowlist.
+  AmendProject: "/sparkdream.rep.v1.MsgAmendProject",
+  UpdateProject: "/sparkdream.rep.v1.MsgUpdateProject",
+  SetProjectAdmins: "/sparkdream.rep.v1.MsgSetProjectAdmins",
+  AcceptProjectAdmin: "/sparkdream.rep.v1.MsgAcceptProjectAdmin",
+  ResignProjectAdmin: "/sparkdream.rep.v1.MsgResignProjectAdmin",
   // Signed by the project's council or Operations Committee policy (an
   // executed proposal) or x/gov, so it travels as a proposal's inner message.
   CompleteProject: "/sparkdream.rep.v1.MsgCompleteProject",
@@ -333,7 +344,6 @@ export const NameMsgTypeUrls = {
   RegisterName: "/sparkdream.name.v1.MsgRegisterName",
   SetPrimary: "/sparkdream.name.v1.MsgSetPrimary",
   UpdateName: "/sparkdream.name.v1.MsgUpdateName",
-  SetDisplayName: "/sparkdream.name.v1.MsgSetDisplayName",
   // SetTarget points forward-resolution at a different address. The target
   // must call AcceptTarget before that address may set the name as primary.
   SetTarget: "/sparkdream.name.v1.MsgSetTarget",
@@ -378,12 +388,19 @@ export const ForumMsgTypeUrls = {
   // permanent is the separate MakePostPermanent lifecycle message (chain
   // commit 9a3cebc).
   MakePostPermanent: "/sparkdream.forum.v1.MsgMakePostPermanent",
-  // Post conviction-staking (chain commit 681ff73): an ESTABLISHED+ member
-  // locks DREAM on someone else's post to stream per-tag reputation to its
-  // author. Released after the lock window via the stake id returned in the
-  // tx's `post_conviction_staked` event.
-  StakePostConviction: "/sparkdream.forum.v1.MsgStakePostConviction",
-  ReleasePostConviction: "/sparkdream.forum.v1.MsgReleasePostConviction",
+  // Member polls (chain v1.1.3, x-forum-spec §18). OpenPoll creates a thread
+  // root and its non-binding poll in one message. VotePoll signed by a member
+  // is an open vote; inside MsgShieldedExec (voter = shield module) it is a
+  // secret-ballot vote whose proof names exactly the poll's min_trust_level.
+  OpenPoll: "/sparkdream.forum.v1.MsgOpenPoll",
+  VotePoll: "/sparkdream.forum.v1.MsgVotePoll",
+  CancelPoll: "/sparkdream.forum.v1.MsgCancelPoll",
+  // Discussion subjects (x-forum-spec §19). SetThreadSubjects replaces the
+  // content references a thread is about (author only); a manager of the
+  // subject pins up to 5 threads first in its discussion list.
+  SetThreadSubjects: "/sparkdream.forum.v1.MsgSetThreadSubjects",
+  PinDiscussion: "/sparkdream.forum.v1.MsgPinDiscussion",
+  UnpinDiscussion: "/sparkdream.forum.v1.MsgUnpinDiscussion",
   // Accepted-reply curation (chain commit c8be748, sparkdreamjs 0.0.25). The
   // thread author calling MarkAcceptedReply on their own thread accepts
   // directly; a sentinel calling it on someone else's thread records a pending
@@ -421,7 +438,10 @@ export const ModerationAuthority = {
 // Season transaction message type URLs
 export const SeasonMsgTypeUrls = {
   SetDisplayName: "/sparkdream.season.v1.MsgSetDisplayName",
-  SetUsername: "/sparkdream.season.v1.MsgSetUsername",
+  // Profile pointers (chain v1.1.3): the blog post shown as the bio, the
+  // collection shown as links and the artifact token shown as the avatar.
+  // The message replaces all three; one left unset is cleared.
+  SetProfile: "/sparkdream.season.v1.MsgSetProfile",
   SetDisplayTitle: "/sparkdream.season.v1.MsgSetDisplayTitle",
   StartQuest: "/sparkdream.season.v1.MsgStartQuest",
   ClaimQuestReward: "/sparkdream.season.v1.MsgClaimQuestReward",
@@ -441,8 +461,7 @@ export const SeasonMsgTypeUrls = {
   SetGuildInviteOnly: "/sparkdream.season.v1.MsgSetGuildInviteOnly",
   UpdateGuildDescription: "/sparkdream.season.v1.MsgUpdateGuildDescription",
   Nominate: "/sparkdream.season.v1.MsgNominate",
-  StakeNomination: "/sparkdream.season.v1.MsgStakeNomination",
-  UnstakeNomination: "/sparkdream.season.v1.MsgUnstakeNomination",
+  WithdrawNomination: "/sparkdream.season.v1.MsgWithdrawNomination",
 } as const;
 
 // Reveal transaction message type URLs

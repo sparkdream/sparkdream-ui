@@ -1,10 +1,12 @@
 "use client";
 
+import { DiscussionsToggle } from "@/components/forum/Discussions";
+import { useUrlFocus } from "@/hooks/useUrlFocus";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import type { Group, Member, Poll, PollVote } from "@/types/commons";
 import { PollStatus } from "@/types/commons";
-import { getPollVoterTree, getPollVotes, listPolls } from "@/lib/api";
+import { getPoll, getPollVoterTree, getPollVotes, listPolls } from "@/lib/api";
 import { CommonsMsgTypeUrls } from "@/lib/tx";
 import { useWallet } from "@/contexts/WalletContext";
 import { formatTime, timeRemaining } from "@/lib/utils";
@@ -14,6 +16,7 @@ import NameOrAddress from "@/components/NameOrAddress";
 import NumberInput from "@/components/NumberInput";
 import ActionBanner from "@/components/ActionBanner";
 import ErrorState from "@/components/ErrorState";
+import { deferEffect } from "@/lib/deferEffect";
 
 // x/commons poll bounds (spec §11.4). The chain enforces them; these only
 // catch mistakes before the wallet opens.
@@ -48,7 +51,15 @@ export default function CommunityPolls({ group, members }: CommunityPollsProps) 
     try {
       setLoading(true);
       const res = await listPolls(group.index, 0, { reverse: true, limit: "50" });
-      setPolls(res.polls || []);
+      let list = res.polls || [];
+      // A poll addressed by `?poll=<id>` that is older than this page of the
+      // list is fetched on its own and shown first.
+      const linkedId = new URLSearchParams(window.location.search).get("poll");
+      if (linkedId && /^\d+$/.test(linkedId) && !list.some((p) => p.id === linkedId)) {
+        const linked = await getPoll(linkedId).then((r) => r.poll).catch(() => null);
+        if (linked && linked.council_name === group.index) list = [linked, ...list];
+      }
+      setPolls(list);
       setError(null);
     } catch (err) {
       setError(err);
@@ -57,9 +68,9 @@ export default function CommunityPolls({ group, members }: CommunityPollsProps) 
     }
   }, [group.index]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const refresh = () => {
     setRefreshKey((k) => k + 1);
@@ -346,9 +357,11 @@ function PollCard({ poll, isMember, onChanged }: { poll: Poll; isMember: boolean
     );
 
   const remaining = isOpen ? timeRemaining(poll.deadline, now) : null;
+  // `?poll=<id>` (a spark that is about this poll) scrolls to the card.
+  const cardRef = useUrlFocus<HTMLElement>("poll", poll.id);
 
   return (
-    <article className="rounded-xl sd-hull-tile p-5">
+    <article ref={cardRef} className="rounded-xl sd-hull-tile p-5">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="text-xs text-zinc-500">#{poll.id}</span>
         {pollStatusBadge(poll, now)}
@@ -461,6 +474,13 @@ function PollCard({ poll, isMember, onChanged }: { poll: Poll; isMember: boolean
           <span className="ml-2 text-xs text-zinc-600">Possible until the first vote.</span>
         </div>
       )}
+
+      {/* Swarm threads about this poll; the member who opened it pins. */}
+      <DiscussionsToggle
+        className="mt-3"
+        subject={`commons/poll/${poll.id}`}
+        managers={[poll.creator]}
+      />
 
       <ActionBanner message={tx.error} onDismiss={tx.clearError} className="mt-3" />
     </article>

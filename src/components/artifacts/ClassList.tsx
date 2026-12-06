@@ -8,6 +8,7 @@ import NameOrAddress from "@/components/NameOrAddress";
 import ErrorState from "@/components/ErrorState";
 import type { ClassView } from "@/types/artifact";
 import { ClassBadges, classTitle } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const PAGE_SIZE = "30";
 
@@ -54,9 +55,9 @@ export default function ClassList({ mode, search, sort, onSelect, onCreate }: Pr
     }
   }, [fetchPage]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!nextKey) return;

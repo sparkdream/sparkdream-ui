@@ -9,6 +9,7 @@ import PostCard from "@/components/PostCard";
 import CreatePostForm from "@/components/CreatePostForm";
 import { useWallet } from "@/contexts/WalletContext";
 import ErrorState from "@/components/ErrorState";
+import { deferEffect } from "@/lib/deferEffect";
 
 export default function MyPostsPage() {
   const { address, connected, ready } = useWallet();
@@ -47,20 +48,24 @@ export default function MyPostsPage() {
     [address]
   );
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!ready) return;
     if (connected && address) {
       fetchPosts();
     } else {
       setLoading(false);
     }
-  }, [ready, connected, address, fetchPosts]);
+  }), [ready, connected, address, fetchPosts]);
 
   // Infinite scroll
   const nextKeyRef = useRef(nextKey);
-  nextKeyRef.current = nextKey;
   const loadingRef = useRef(loading);
-  loadingRef.current = loading;
+  // Kept current after every render (a ref must not be written while
+  // rendering); the observer callback below reads them later.
+  useEffect(() => {
+    nextKeyRef.current = nextKey;
+    loadingRef.current = loading;
+  });
 
   useEffect(() => {
     const el = sentinelRef.current;

@@ -1,5 +1,7 @@
 "use client";
 
+import Discussions from "@/components/forum/Discussions";
+import { useUrlFocus } from "@/hooks/useUrlFocus";
 import ProposalForceMoves from "./ProposalForceMoves";
 import { useEffect, useState, useCallback } from "react";
 import type {
@@ -16,6 +18,7 @@ import {
 } from "@/types/gov";
 import {
   listGovProposals,
+  getGovProposal,
   getGovProposalVotes,
   getGovProposalTally,
   getGovDepositParams,
@@ -41,6 +44,7 @@ import ParamChangeDiff from "./ParamChangeDiff";
 import NumberInput from "@/components/NumberInput";
 import ErrorState from "@/components/ErrorState";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 export default function ChainProposals() {
   const { address, connected, signAndBroadcast } = useWallet();
@@ -108,7 +112,16 @@ export default function ChainProposals() {
         reverse: true,
         limit: "50",
       });
-      setProposals(res.proposals || []);
+      let list = res.proposals || [];
+      // A proposal addressed by `?proposal=<id>` that is older than this
+      // page of the list is fetched on its own and shown first. x/gov prunes
+      // some finished proposals, in which case there is nothing to show.
+      const linkedId = new URLSearchParams(window.location.search).get("proposal");
+      if (linkedId && /^\d+$/.test(linkedId) && !list.some((p) => p.id === linkedId)) {
+        const linked = await getGovProposal(linkedId).then((r) => r.proposal).catch(() => null);
+        if (linked?.id) list = [linked, ...list];
+      }
+      setProposals(list);
       setError(null);
     } catch (err) {
       setError(
@@ -119,9 +132,9 @@ export default function ChainProposals() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchProposals();
-  }, [fetchProposals]);
+  }), [fetchProposals]);
 
   const handleVote = async (proposalId: string, option: number) => {
     setActionLoading(`vote-${proposalId}`);
@@ -745,10 +758,10 @@ function GovProposalCard({
   // query hasn't returned yet), so seed via a follow-up effect that only
   // touches an untouched field. Same pattern as NewChainProposal's prefill.
   const [depositAmount, setDepositAmount] = useState("");
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!missingDisplay) return;
     setDepositAmount((cur) => (cur === "" ? missingDisplay : cur));
-  }, [missingDisplay]);
+  }), [missingDisplay]);
 
   const isDeposit = proposal.status === GovProposalStatus.DEPOSIT_PERIOD;
   const isVoting = proposal.status === GovProposalStatus.VOTING_PERIOD;
@@ -820,6 +833,9 @@ function GovProposalCard({
     }
   };
 
+  // `?proposal=<id>` (a spark that is about this proposal) opens the card.
+  const cardRef = useUrlFocus<HTMLElement>("proposal", proposal.id, () => { void loadDetail(); });
+
   const typeLabel = describeProposalMessages(proposal.messages, dreamDenom);
   const decodedMsgs = decodeGovMessages(proposal.messages, displayDenom);
 
@@ -832,7 +848,7 @@ function GovProposalCard({
   }
 
   return (
-    <article className="rounded-xl sd-hull-tile p-5">
+    <article ref={cardRef} className="rounded-xl sd-hull-tile p-5">
       {/* Header */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -923,6 +939,12 @@ function GovProposalCard({
       {/* Expanded details */}
       {expanded && (
         <div className="mt-4 border-t border-zinc-800 pt-4">
+          {/* Swarm threads about this proposal; its proposer pins. */}
+          <Discussions
+            className="mb-4"
+            subject={`gov/proposal/${proposal.id}`}
+            managers={[proposal.proposer]}
+          />
           {/* Progress bar tally */}
           {tally && (
             <GovTallyBar

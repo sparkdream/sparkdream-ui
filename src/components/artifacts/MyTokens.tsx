@@ -10,6 +10,7 @@ import { formatSpark } from "@/lib/utils";
 import type { BalanceView, TokenView } from "@/types/artifact";
 import TokenGrid from "./TokenGrid";
 import { ArtifactMedia, classTitle, shownToken } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const PAGE = "40";
 
@@ -76,9 +77,9 @@ export default function MyTokens({ search, onSelectToken, onOpenEdition }: Props
     }
   }, [address, addNames]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!address || !nextKey) return;

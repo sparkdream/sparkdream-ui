@@ -260,7 +260,7 @@ export interface RepProject {
   description: string;
   creator: string;
   tags: string[];
-  category: string;
+  category_name: string;
   council: string;
   approved_budget: string;
   allocated_budget: string;
@@ -294,7 +294,28 @@ export interface RepProject {
   /** Policy address the escrowed SPARK came from; the unspent remainder goes
    * back to it when the project ends. Empty when no SPARK was approved. */
   spark_funder?: string;
+  /** What the proposal promised and the steps toward it, as written.
+   * Informational (chain v1.1.3). */
+  deliverables?: string[];
+  milestones?: string[];
+  /** Times MsgAmendProject re-pointed the project to another council (capped
+   * at MAX_PROJECT_COUNCIL_CHANGES). */
+  council_changes?: number;
+  /** Members who accepted the admin role: they create, offer, close and fund
+   * the project's initiatives, edit its text, and are insiders like the
+   * creator. At most MAX_PROJECT_ADMINS with invited_admins. */
+  admins?: string[];
+  /** Named by the creator, not yet accepted. No power. */
+  invited_admins?: string[];
+  /** Block height of the last MsgUpdateProject; "0"/absent when the text is
+   * as proposed. */
+  text_updated_at?: string;
 }
+
+/** x/rep MaxProjectAdmins: admins plus invited admins. */
+export const MAX_PROJECT_ADMINS = 5;
+/** x/rep cap on MsgAmendProject council changes per project. */
+export const MAX_PROJECT_COUNCIL_CHANGES = 3;
 
 export interface Initiative {
   id: string;
@@ -306,7 +327,6 @@ export interface Initiative {
   category: string;
   budget: string;
   assignee: string;
-  apprentice: string;
   assigned_at: string;
   deliverable_uri: string;
   submitted_at: string;
@@ -376,6 +396,24 @@ export interface Initiative {
    * rejection. Zero on permissionless projects.
    */
   spark_reward?: string;
+  /**
+   * The member an OPEN initiative is reserved for (chain v1.1.3): until
+   * offer_expires_at (unix seconds) only they can take it. Empty when there
+   * is no offer; cleared on assignment. A lapsed offer is not cleaned up, so
+   * compare offer_expires_at with the clock (see liveOffer).
+   */
+  offered_to?: string;
+  offer_expires_at?: string;
+}
+
+/** The member an OPEN initiative is reserved for right now, or "" when it
+ * has no offer or the offer has lapsed. */
+export function liveOffer(
+  initiative: Pick<Initiative, "offered_to" | "offer_expires_at">,
+  nowMs: number = Date.now()
+): string {
+  if (!initiative.offered_to) return "";
+  return Number(initiative.offer_expires_at || "0") * 1000 > nowMs ? initiative.offered_to : "";
 }
 
 /**
@@ -778,21 +816,22 @@ export const PROJECT_STATUS_LABELS: Record<string, string> = {
   [ProjectStatus.EXPIRED]: "Expired",
 };
 
-export const ProjectCategory = {
-  INFRASTRUCTURE: "PROJECT_CATEGORY_INFRASTRUCTURE",
-  ECOSYSTEM: "PROJECT_CATEGORY_ECOSYSTEM",
-  CREATIVE: "PROJECT_CATEGORY_CREATIVE",
-  RESEARCH: "PROJECT_CATEGORY_RESEARCH",
-  OPERATIONS: "PROJECT_CATEGORY_OPERATIONS",
-} as const;
+// Project categories are names from the governance list
+// params.project_categories, not a compiled enum. These are the chain's
+// defaults, offered until the params load.
+export const DEFAULT_PROJECT_CATEGORIES = [
+  "infrastructure",
+  "ecosystem",
+  "creative",
+  "research",
+  "operations",
+] as const;
 
-export const PROJECT_CATEGORY_LABELS: Record<string, string> = {
-  [ProjectCategory.INFRASTRUCTURE]: "Infrastructure",
-  [ProjectCategory.ECOSYSTEM]: "Ecosystem",
-  [ProjectCategory.CREATIVE]: "Creative",
-  [ProjectCategory.RESEARCH]: "Research",
-  [ProjectCategory.OPERATIONS]: "Operations",
-};
+// projectCategoryLabel shows a category name with its first letter raised.
+export function projectCategoryLabel(name: string | undefined): string {
+  if (!name) return "";
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
 
 export const InitiativeStatus = {
   OPEN: "INITIATIVE_STATUS_OPEN",
@@ -1053,6 +1092,37 @@ export interface InitiativesByCreatorResponse {
 export interface ProjectsByCreatorResponse {
   projects?: RepProject[];
   pagination?: Pagination;
+}
+
+/** projects_by_admin: projects a member is an admin of, or with
+ * invited=true is invited to (chain v1.1.3). */
+export interface ProjectsByAdminResponse {
+  projects?: RepProject[];
+  pagination?: Pagination;
+}
+
+/** initiatives_offered_to: OPEN initiatives with a live offer to a member. */
+export interface InitiativesOfferedToResponse {
+  initiatives?: Initiative[];
+  pagination?: Pagination;
+}
+
+/** Reputation the conviction stakes on one content item earned its author,
+ * per tag, this season (chain v1.1.3 x/rep content_rep). */
+export interface ContentRepRecord {
+  target_type?: string;
+  target_id?: string;
+  author?: string;
+  season?: string;
+  amounts?: { tag: string; amount: string }[];
+  /** A content challenge was upheld: the item earns nothing from then on. */
+  barred?: boolean;
+}
+
+export interface ContentRepResponse {
+  record: ContentRepRecord;
+  /** LegacyDec string: the sum of record.amounts. */
+  total: string;
 }
 
 export interface GetStakeResponse {

@@ -32,6 +32,7 @@ import ActionBanner from "@/components/ActionBanner";
 import { useTxAction } from "@/hooks/useTxAction";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 const CURATOR_ROLE = RoleType.COLLECT_CURATOR;
 
@@ -138,9 +139,9 @@ export default function CuratorPanel() {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const bondTx = async (typeUrl: string, amountUdream: string, key: string) => {
     if (!address) return;

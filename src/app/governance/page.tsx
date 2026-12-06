@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import type { Group, Proposal, Member } from "@/types/commons";
-import { listGroups, getCouncilMembers, listProposals } from "@/lib/api";
+import { listGroups, getCouncilMembers, listProposals, getProposal, getPoll } from "@/lib/api";
 import { useWallet } from "@/contexts/WalletContext";
 import CommunityProposals from "@/components/governance/CommunityProposals";
 import CommunityMembers from "@/components/governance/CommunityMembers";
@@ -13,6 +13,7 @@ import ChainProposals from "@/components/governance/ChainProposals";
 import ServiceOperators from "@/components/governance/ServiceOperators";
 import type { ProposalType } from "@/components/governance/NewCommunityProposal";
 import ErrorState from "@/components/ErrorState";
+import { deferEffect } from "@/lib/deferEffect";
 
 type View =
   | "community-proposals"
@@ -42,6 +43,7 @@ const VALID_ACTIONS: ProposalType[] = [
   "unhide-post",
   "sponsor-initiative",
   "approve-project",
+  "set-project-admins",
 ];
 
 export default function GovernancePage() {
@@ -73,6 +75,9 @@ function GovernancePageInner() {
   const initialInitiativeId = searchParams.get("initiative_id") ?? undefined;
   // Pre-fill the project when reached from a PROPOSED project's approval link.
   const initialProjectId = searchParams.get("project_id") ?? undefined;
+  const digits = (v: string | null) => (v && /^\d+$/.test(v) ? v : null);
+  const focusProposalId = digits(searchParams.get("proposal"));
+  const focusPollId = digits(searchParams.get("poll"));
   const urlView = VALID_VIEWS.includes(searchParams.get("view") as View)
     ? (searchParams.get("view") as View)
     : null;
@@ -85,9 +90,9 @@ function GovernancePageInner() {
   // below resyncs from the URL for reload/back-forward/deep-link — the latter
   // covers Federation's "Governance → Operators" pointer.
   const [view, setView] = useState<View>(urlView ?? "community-proposals");
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setView(urlView ?? "community-proposals");
-  }, [urlView]);
+  }), [urlView]);
   const [communityOpen, setCommunityOpen] = useState(true);
   const [chainOpen, setChainOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -105,11 +110,11 @@ function GovernancePageInner() {
   // navigating away and back won't keep reopening the form.
   const [actionConsumed, setActionConsumed] = useState(false);
   const effectiveAction = actionConsumed ? undefined : initialAction;
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (initialAction && selectedGroup && view === "community-proposals") {
       setActionConsumed(true);
     }
-  }, [initialAction, selectedGroup, view]);
+  }), [initialAction, selectedGroup, view]);
 
   const fetchGroups = useCallback(async () => {
     try {
@@ -117,13 +122,22 @@ function GovernancePageInner() {
       const groupList = res.group || [];
       setGroups(groupList);
       if (groupList.length > 0 && !selectedGroup) {
-        const match = queryGroup ? groupList.find((g) => g.index === queryGroup) : null;
+        // `?proposal=<id>` / `?poll=<id>` (a spark about a council proposal
+        // or poll) name no group, so the record's own council picks it.
+        let focusGroup: string | null = null;
+        if (!queryGroup && focusProposalId && urlView === "community-proposals") {
+          focusGroup = await getProposal(focusProposalId).then((r) => r.proposal?.council_name).catch(() => null) ?? null;
+        } else if (!queryGroup && focusPollId && urlView === "community-polls") {
+          focusGroup = await getPoll(focusPollId).then((r) => r.poll?.council_name).catch(() => null) ?? null;
+        }
+        const wanted = queryGroup || focusGroup;
+        const match = wanted ? groupList.find((g) => g.index === wanted) : null;
         setSelectedGroup(match || groupList[0]);
       }
     } catch (err) {
       setError(err);
     }
-  }, [selectedGroup, queryGroup]);
+  }, [selectedGroup, queryGroup, focusProposalId, focusPollId, urlView]);
 
   const fetchGroupData = useCallback(async () => {
     if (!selectedGroup) return;
@@ -134,22 +148,29 @@ function GovernancePageInner() {
         listProposals(selectedGroup.index, { reverse: true, limit: "50" }),
       ]);
       setMembers(membersRes.members || []);
-      setProposals(proposalsRes.proposals || []);
+      let list = proposalsRes.proposals || [];
+      // A proposal addressed by `?proposal=<id>` that is older than this
+      // page of the list is fetched on its own and shown first.
+      if (focusProposalId && urlView === "community-proposals" && !list.some((p) => p.id === focusProposalId)) {
+        const linked = await getProposal(focusProposalId).then((r) => r.proposal).catch(() => null);
+        if (linked && linked.council_name === selectedGroup.index) list = [linked, ...list];
+      }
+      setProposals(list);
       setError(null);
     } catch (err) {
       setError(err);
     } finally {
       setCommunityLoading(false);
     }
-  }, [selectedGroup]);
+  }, [selectedGroup, focusProposalId, urlView]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchGroups();
-  }, [fetchGroups]);
+  }), [fetchGroups]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (selectedGroup) fetchGroupData();
-  }, [selectedGroup, fetchGroupData]);
+  }), [selectedGroup, fetchGroupData]);
 
   const switchView = (v: View) => {
     setView(v);

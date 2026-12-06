@@ -7,7 +7,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useWallet } from "@/contexts/WalletContext";
-import { listRepProjects, projectsByCreator, listGroups, getRepParams, getLatestBlockHeight } from "@/lib/api";
+import { listRepProjects, projectsByCreator, projectsByAdmin, listGroups, getRepParams, getLatestBlockHeight } from "@/lib/api";
 import type { ProjectSortKey } from "@/lib/api";
 import { buildCreateTagMsgs, useCanCreateTags, useTagRegistry } from "@/lib/tags";
 import TagPicker from "@/components/contribute/TagPicker";
@@ -15,21 +15,24 @@ import SearchableSelect from "@/components/contribute/SearchableSelect";
 import SearchField from "@/components/contribute/SearchField";
 import TrendingRailCard from "@/components/contribute/TrendingRailCard";
 import { useSearchShortcut } from "@/hooks/useSearchShortcut";
-import { useCommonsCouncil } from "@/hooks/useCommonsCouncil";
+import { useProjectOps } from "@/hooks/useProjectOps";
 import VerificationPolicyPanel from "@/components/contribute/VerificationPolicyPanel";
+import ProjectManagePanel, { parseProjectLines, projectLinesProblem } from "@/components/contribute/ProjectManagePanel";
+import ActionBanner from "@/components/ActionBanner";
+import Discussions from "@/components/forum/Discussions";
+import { useTxAction } from "@/hooks/useTxAction";
 import type { Group } from "@/types/commons";
 import { RepMsgTypeUrls } from "@/lib/tx";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
 import type { RepProject } from "@/types/rep";
 import {
   PROJECT_STATUS_LABELS,
-  PROJECT_CATEGORY_LABELS,
+  DEFAULT_PROJECT_CATEGORIES,
+  projectCategoryLabel,
   ProjectStatus,
-  ProjectCategory,
   TRUST_LEVEL_LABELS,
   TrustLevel,
 } from "@/types/rep";
-import { projectCategoryFromJSON } from "@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/project";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
@@ -40,6 +43,7 @@ import { useMyAliases } from "@/hooks/useMyAliases";
 // board name leaves the project with no review interim and takes the
 // council's own authority over it away.
 import { PROJECT_COUNCILS, councilLabel, projectApproverGroups } from "@/lib/projectCouncil";
+import { deferEffect } from "@/lib/deferEffect";
 
 // Chain defaults (x/rep params) — used as fallbacks if the params query
 // hasn't completed when the form renders.
@@ -135,11 +139,15 @@ const PROJECT_SORT_QUERY: Record<ProjectSort, { sortBy?: ProjectSortKey; reverse
 // projects_by_creator; against a node without that endpoint it falls back to the
 // unfiltered list narrowed client-side, which still works because Project.creator
 // has been on state all along (unlike Initiative.creator).
-type Scope = "all" | "authored";
+//
+// "admin" reads projects_by_admin (chain v1.1.3): the projects the member
+// accepted an admin seat on, under every address they have used.
+type Scope = "all" | "authored" | "admin";
 
 const SCOPES: { key: Scope; label: string }[] = [
   { key: "all", label: "All" },
   { key: "authored", label: "Authored by me" },
+  { key: "admin", label: "Administered by me" },
 ];
 
 export default function ProjectList() {
@@ -148,7 +156,8 @@ export default function ProjectList() {
   const { isMine } = useMyAliases();
   // Ops committee members may set any project's verification policy, not just
   // one they created.
-  const { isOpsCommitteeMember } = useCommonsCouncil(address ?? null);
+  // Per project: the committee x/rep accepts is the project council's own.
+  const isOpsFor = useProjectOps(address ?? null);
   const searchParams = useSearchParams();
   const isMember = useIsRepMember(address);
   const canPropose = isMember === true;
@@ -162,9 +171,9 @@ export default function ProjectList() {
   // initiative row links back to the project it belongs to.
   const urlProject = searchParams.get("project") || "";
   const [expanded, setExpanded] = useState<string | null>(urlProject || null);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (urlProject) setExpanded(urlProject);
-  }, [urlProject]);
+  }), [urlProject]);
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -187,7 +196,9 @@ export default function ProjectList() {
   const [formTags, setFormTags] = useState<string[]>([]);
   const { tags: availableTags, loading: loadingTags, refresh: refreshTags } = useTagRegistry();
   const canCreateTags = useCanCreateTags(address);
-  const [formCategory, setFormCategory] = useState<string>(ProjectCategory.INFRASTRUCTURE);
+  // Category names come from the rep param project_categories.
+  const [categories, setCategories] = useState<string[]>([...DEFAULT_PROJECT_CATEGORIES]);
+  const [formCategory, setFormCategory] = useState<string>(DEFAULT_PROJECT_CATEGORIES[0]);
   const [formCouncil, setFormCouncil] = useState("");
   // Councils offered in the form: the three councils whose group exists on
   // this chain. Committees and the Supervisory Board are never offered.
@@ -197,6 +208,31 @@ export default function ProjectList() {
   );
   const [formBudget, setFormBudget] = useState("");
   const [formSpark, setFormSpark] = useState("");
+  // Stored on the project as written, one entry per line.
+  const [formDeliverables, setFormDeliverables] = useState("");
+  const [formMilestones, setFormMilestones] = useState("");
+
+  // Projects that named the member as an admin and wait for their answer
+  // (projects_by_admin with invited=true). An invitation carries no power
+  // until accepted; declining is MsgResignProjectAdmin.
+  const [adminInvites, setAdminInvites] = useState<RepProject[]>([]);
+  const inviteTx = useTxAction();
+  const fetchAdminInvites = useCallback(async () => {
+    if (!address) {
+      setAdminInvites([]);
+      return;
+    }
+    try {
+      const res = await projectsByAdmin(address, { invited: true, pagination: { limit: "50" } });
+      setAdminInvites(res.projects || []);
+    } catch {
+      // Older node without the endpoint: no invitations to show.
+      setAdminInvites([]);
+    }
+  }, [address]);
+  useEffect(() => deferEffect(() => {
+    void fetchAdminInvites();
+  }), [fetchAdminInvites]);
 
   // Live x/rep params for the permissionless path summary (fee + trust gate)
   // and the budget-backed tier threshold above which a council proposal is
@@ -226,6 +262,14 @@ export default function ProjectList() {
         const lvl = p.permissionless_min_trust_level;
         if (typeof lvl === "number") setMinTrustLevelIdx(lvl);
         else if (typeof lvl === "string" && /^\d+$/.test(lvl)) setMinTrustLevelIdx(parseInt(lvl, 10));
+        const cats = p.project_categories;
+        if (Array.isArray(cats) && cats.length > 0) {
+          const names = cats.filter((c): c is string => typeof c === "string" && c !== "");
+          if (names.length > 0) {
+            setCategories(names);
+            setFormCategory((cur) => (names.includes(cur) ? cur : names[0]));
+          }
+        }
         const threshold = p.large_project_budget_threshold;
         if (typeof threshold === "string" && threshold) setLargeProjectThresholdUdream(threshold);
       })
@@ -271,6 +315,16 @@ export default function ProjectList() {
         /* fall through */
       }
     }
+    if (scopeSel === "admin" && address) {
+      try {
+        const res = await projectsByAdmin(address, { pagination: page, sortBy });
+        if (res.projects) {
+          return { items: res.projects, pageKey: res.pagination?.next_key || null };
+        }
+      } catch {
+        /* fall through */
+      }
+    }
     const res = await listRepProjects(page, sortBy);
     return { items: res.project || [], pageKey: res.pagination?.next_key || null };
   }, [address]);
@@ -299,6 +353,19 @@ export default function ProjectList() {
     }
   }, [fetchPage, effectiveScope, sort]);
 
+  // Re-reads the first page without the loading skeleton, which would unmount
+  // the open project card and drop the outcome banner of the action that
+  // asked for the refresh.
+  const refreshProjects = useCallback(async () => {
+    try {
+      const { items, pageKey } = await fetchPage(effectiveScope, sort);
+      setProjects(items);
+      setNextKey(pageKey);
+    } catch {
+      /* keep the last list */
+    }
+  }, [fetchPage, effectiveScope, sort]);
+
   const loadMore = useCallback(async () => {
     if (!nextKey || loadingMore) return;
     try {
@@ -313,17 +380,17 @@ export default function ProjectList() {
     }
   }, [nextKey, loadingMore, fetchPage, effectiveScope, sort]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchProjects();
-  }, [fetchProjects]);
+  }), [fetchProjects]);
 
   // Auto-close the form once we learn the user isn't a member.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (isMember === false) {
       setShowForm(false);
       setCreateError(null);
     }
-  }, [isMember]);
+  }), [isMember]);
 
   const handlePropose = async () => {
     if (!address || !formName.trim()) return;
@@ -351,6 +418,15 @@ export default function ProjectList() {
       }
     }
 
+    const deliverables = parseProjectLines(formDeliverables);
+    const milestones = parseProjectLines(formMilestones);
+    const listProblem =
+      projectLinesProblem("Deliverables", deliverables) || projectLinesProblem("Milestones", milestones);
+    if (listProblem) {
+      setCreateError(listProblem);
+      return;
+    }
+
     try {
       setSubmitting(true);
       setCreateError(null);
@@ -364,18 +440,12 @@ export default function ProjectList() {
             name: formName.trim(),
             description: formDesc.trim(),
             tags: formTags,
-            // ProjectCategory is a proto3 enum (int32 on the wire). The form
-            // state holds it as its enum-string key for the <select> ("…
-            // _INFRASTRUCTURE"); pass the int through fromJSON so the proto
-            // encoder doesn't NaN-coerce the string to 0 (which both loses
-            // the user's pick and breaks amino sigverify — JS would sign the
-            // string while the chain reconstructs an omitted/numeric field).
-            category: projectCategoryFromJSON(formCategory),
+            categoryName: formCategory,
             council,
             requestedBudget: budgetAmount,
             requestedSpark: sparkAmount,
-            deliverables: [],
-            milestones: [],
+            deliverables,
+            milestones,
           },
         },
       ]);
@@ -386,6 +456,8 @@ export default function ProjectList() {
       setFormTags([]);
       setFormBudget("");
       setFormSpark("");
+      setFormDeliverables("");
+      setFormMilestones("");
       setFormMode("self-publish");
       await fetchProjects();
     } catch (err) {
@@ -396,6 +468,23 @@ export default function ProjectList() {
     }
   };
 
+  // Accept is MsgAcceptProjectAdmin; decline is MsgResignProjectAdmin, which
+  // removes the signer from the invited list.
+  const answerInvite = async (projectId: string, accept: boolean) => {
+    if (!address) return;
+    const ok = await inviteTx.run(`${accept ? "accept" : "decline"}-${projectId}`, async () => {
+      await signAndBroadcast([
+        {
+          typeUrl: accept ? RepMsgTypeUrls.AcceptProjectAdmin : RepMsgTypeUrls.ResignProjectAdmin,
+          value: { creator: address, projectId: BigInt(projectId) },
+        },
+      ]);
+    });
+    if (ok) {
+      await Promise.all([fetchAdminInvites(), refreshProjects()]);
+    }
+  };
+
   // Free-text search over the loaded page (client-side). Matches name,
   // description, tags, the numeric id (with or without a leading #), creator
   // address, council, and the category/status labels.
@@ -403,8 +492,10 @@ export default function ProjectList() {
   // answered (its results already satisfy the predicate), and the real narrowing
   // on the old-node fallback path.
   const scopedProjects = useMemo(() => {
-    if (effectiveScope !== "authored") return projects;
-    return address ? projects.filter((p) => isMine(p.creator)) : [];
+    if (effectiveScope === "all") return projects;
+    if (!address) return [];
+    if (effectiveScope === "admin") return projects.filter((p) => (p.admins || []).some((a) => isMine(a)));
+    return projects.filter((p) => isMine(p.creator));
   }, [projects, effectiveScope, address, isMine]);
 
   // Cancelled and expired projects never ran (or stopped), so they are hidden
@@ -434,7 +525,7 @@ export default function ProjectList() {
       if (p.creator?.toLowerCase().includes(q)) return true;
       if (p.council?.toLowerCase().includes(q)) return true;
       if (p.council && councilLabel(p.council).toLowerCase().includes(q)) return true;
-      const cat = (PROJECT_CATEGORY_LABELS[p.category] || p.category || "").toLowerCase();
+      const cat = (p.category_name || "").toLowerCase();
       const status = (PROJECT_STATUS_LABELS[p.status] || p.status || "").toLowerCase();
       return cat.includes(q) || status.includes(q);
     });
@@ -619,8 +710,8 @@ export default function ProjectList() {
                 onChange={(e) => setFormCategory(e.target.value)}
                 className="sd-select"
               >
-                {Object.entries(PROJECT_CATEGORY_LABELS).map(([val, label]) => (
-                  <option key={val} value={val}>{label}</option>
+                {categories.map((name) => (
+                  <option key={name} value={name}>{projectCategoryLabel(name)}</option>
                 ))}
               </select>
             </div>
@@ -660,6 +751,25 @@ export default function ProjectList() {
               </>
             )}
 
+            {/* Optional. What the project promises and the steps toward it,
+                stored as written; the creator or an admin can edit them later. */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <textarea
+                placeholder="Deliverables, one per line (optional)"
+                value={formDeliverables}
+                onChange={(e) => setFormDeliverables(e.target.value)}
+                rows={3}
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+              />
+              <textarea
+                placeholder="Milestones, one per line (optional)"
+                value={formMilestones}
+                onChange={(e) => setFormMilestones(e.target.value)}
+                rows={3}
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-500 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
             <ContentLicenseNotice what="The project proposal" />
             <div className="flex items-center gap-3">
               <button
@@ -690,6 +800,59 @@ export default function ProjectList() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Admin invitations waiting for the connected member. The full terms
+          of the role are on the project card; this is the short way in. */}
+      {address && adminInvites.length > 0 && (
+        <div className="mb-3 rounded-xl border border-indigo-500/30 bg-indigo-500/[0.07] p-4">
+          <h3 className="text-sm font-semibold text-zinc-200">Admin invitations</h3>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+            You were named as an admin of {adminInvites.length === 1 ? "this project" : "these projects"}.
+            Admins help run a project&apos;s initiatives and become insiders on its work, so nothing
+            changes until you accept.
+          </p>
+          <ActionBanner message={inviteTx.error} onDismiss={inviteTx.clearError} className="mt-2" />
+          <ul className="mt-2 space-y-1.5">
+            {adminInvites.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    // The list is paginated, so the project may not be on
+                    // the loaded page: put it there before searching for it.
+                    setScope("all");
+                    setProjects((prev) => (prev.some((x) => x.id === p.id) ? prev : [p, ...prev]));
+                    setSearchQuery(`#${p.id}`);
+                    setExpanded(p.id);
+                  }}
+                  className="min-w-0 truncate text-left text-indigo-300 hover:text-indigo-200"
+                  title="Show this project"
+                >
+                  {p.name} <span className="text-zinc-500">#{p.id}</span>
+                </button>
+                <span className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => answerInvite(p.id, true)}
+                    disabled={inviteTx.busy}
+                    className="sd-btn sd-btn-primary"
+                  >
+                    {inviteTx.pending === `accept-${p.id}` ? "Accepting..." : "Accept"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => answerInvite(p.id, false)}
+                    disabled={inviteTx.busy}
+                    className="sd-btn sd-btn-secondary"
+                  >
+                    {inviteTx.pending === `decline-${p.id}` ? "Declining..." : "Decline"}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -761,6 +924,10 @@ export default function ProjectList() {
               ? hiddenCount > 0 && !showHidden
                 ? "No active projects authored by you"
                 : "No projects authored by you"
+              : effectiveScope === "admin"
+              ? hiddenCount > 0 && !showHidden
+                ? "No active projects administered by you"
+                : "No projects administered by you"
               : hiddenCount > 0 && !showHidden
               ? "No active projects"
               : "No projects yet"}
@@ -814,7 +981,7 @@ export default function ProjectList() {
                     )}
                   </div>
                   <div className="mt-0.5 flex items-center gap-3 text-xs text-zinc-500">
-                    <span>{PROJECT_CATEGORY_LABELS[p.category] || p.category}</span>
+                    <span>{projectCategoryLabel(p.category_name)}</span>
                     {p.council && <span>Council: {councilLabel(p.council)}</span>}
                     {p.status === ProjectStatus.PROPOSED && p.requested_budget && p.requested_budget !== "0" ? (
                       <span>
@@ -895,6 +1062,25 @@ export default function ProjectList() {
                       ))}
                     </div>
                   )}
+                  {/* Who runs the project, what it promised, and the admin,
+                      amend and edit-text actions (chain v1.1.3). */}
+                  <ProjectManagePanel
+                    project={p}
+                    categories={categories}
+                    councils={availableCouncils}
+                    availableTags={availableTags}
+                    loadingTags={loadingTags}
+                    canCreateTags={canCreateTags}
+                    refreshTags={refreshTags}
+                    onChanged={() => { void refreshProjects(); void fetchAdminInvites(); }}
+                  />
+                  {/* Swarm threads about this project; its creator and
+                      accepted admins pin. */}
+                  <Discussions
+                    className="mt-4"
+                    subject={`rep/project/${p.id}`}
+                    managers={[p.creator, ...(p.admins ?? [])]}
+                  />
                   {/* A PROPOSED budget-backed project waits for an approval
                       proposal from its council or that council's Operations
                       Committee. The governance form decides whether the
@@ -919,7 +1105,7 @@ export default function ProjectList() {
                       (chain commit 70dce72). */}
                   <VerificationPolicyPanel
                     project={p}
-                    isOpsCommitteeMember={isOpsCommitteeMember}
+                    isOpsCommitteeMember={isOpsFor(p.council)}
                     onChanged={() => { void fetchProjects(); }}
                   />
 

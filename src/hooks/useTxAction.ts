@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { errorMessage } from "@/lib/errors";
+import { describeTxError, errorMessage } from "@/lib/errors";
 
 export interface TxActionState {
   /** Key of the action currently in flight, or null when idle. */
@@ -61,7 +61,9 @@ export function useTxAction(): TxActionState {
         await fn();
         return true;
       } catch (err) {
-        const raw = errorMessage(err);
+        // Readable copy when the chain error is one we know, else the raw
+        // message.
+        const raw = describeTxError(errorMessage(err));
         setError(
           typeof describe === "function"
             ? describe(raw || "transaction failed")

@@ -14,6 +14,7 @@ import {
   type ServiceState,
 } from "@/lib/serviceStatus";
 import ServiceCard, { STATE_STYLE, type CardRow } from "./ServiceCard";
+import { deferEffect } from "@/lib/deferEffect";
 
 // Often enough that the page tracks an outage as it happens, rarely enough
 // that leaving it open costs the node four small requests a quarter minute.
@@ -109,7 +110,7 @@ export default function ChainStatusSection() {
 
   // A different endpoint is a different connection: forget the old answer and
   // stop a check still waiting on it. Leaving the page stops it too.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setLive(null);
     liveCheckedAt.current = 0;
     return () => {
@@ -117,7 +118,7 @@ export default function ChainStatusSection() {
       liveAbort.current = null;
       liveRunning.current = false;
     };
-  }, [config.rpcEndpoint]);
+  }), [config.rpcEndpoint]);
 
   const run = useCallback(async (force = false) => {
     void runLive(force);

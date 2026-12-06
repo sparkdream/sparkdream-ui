@@ -1,5 +1,6 @@
 "use client";
 
+import Discussions from "@/components/forum/Discussions";
 import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { useWallet } from "@/contexts/WalletContext";
 import { useMyAliases } from "@/hooks/useMyAliases";
@@ -29,6 +30,7 @@ import type {
 import NumberInput from "@/components/NumberInput";
 import ErrorState from "@/components/ErrorState";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface TrancheTally {
   yes_weight: string;
@@ -152,6 +154,13 @@ export default function ContributionDetail({
         )}
       </div>
 
+      {/* Swarm threads about this contribution; its contributor pins. */}
+      <Discussions
+        className="mb-6"
+        subject={`reveal/contribution/${contribution.id}`}
+        managers={[contribution.contributor]}
+      />
+
       <div className="space-y-3">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">
           Tranches ({contribution.tranches?.length || 0})
@@ -201,7 +210,7 @@ function TrancheCard({
   const isContributor = isMine(contributor);
   const isStaker = stakes.some((s) => isMine(s.staker));
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     let cancelled = false;
     listTrancheStakes(contributionId, tranche.id, { limit: "100" })
       .then((res) => {
@@ -229,7 +238,7 @@ function TrancheCard({
     return () => {
       cancelled = true;
     };
-  }, [contributionId, tranche.id, tranche.status, refreshKey]);
+  }), [contributionId, tranche.id, tranche.status, refreshKey]);
 
   const stakedPct = (() => {
     try {

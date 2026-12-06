@@ -56,6 +56,13 @@ export default function PostCard({ post }: PostCardProps) {
               <span className="italic">edited</span>
             </>
           )}
+          {/* The creator's x/season profile names this dream as their bio.
+              Feeds leave bios out, so this shows in the author's own list. */}
+          {post.profile_bio && (
+            <span className="ml-auto rounded bg-indigo-900/30 px-1.5 py-0.5 text-indigo-300">
+              Profile bio
+            </span>
+          )}
           {post.pinned_by && (
             <span className="ml-auto rounded bg-amber-900/30 px-1.5 py-0.5 text-amber-400">
               Pinned

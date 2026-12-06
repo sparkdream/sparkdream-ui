@@ -5,6 +5,7 @@ import { listCategories } from "@/lib/api";
 import type { Category } from "@/types/commons";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface CategoryListProps {
   onSelectCategory: (category: Category) => void;
@@ -32,9 +33,9 @@ export default function CategoryList({ onSelectCategory }: CategoryListProps) {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchCategories();
-  }, [fetchCategories]);
+  }), [fetchCategories]);
 
   if (loading) {
     return (

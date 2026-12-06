@@ -20,6 +20,7 @@ import {
 } from "@/lib/ibc";
 import NumberInput from "@/components/NumberInput";
 import { Field, FormShell, INPUT_CLASS, Preview } from "@/components/permissions/fields";
+import { deferEffect } from "@/lib/deferEffect";
 
 /** Minutes a relayer has to deliver the transfer before it times out and the
  *  tokens come back. Relayers deliver in seconds; this only matters when the
@@ -91,9 +92,9 @@ export default function CrossChainSendForm() {
     }
   }, [signerAddress, config.denom]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     loadBalance();
-  }, [loadBalance]);
+  }), [loadBalance]);
 
   const route = routes?.find((r) => r.channelId === channelId) ?? null;
   const dest = route?.chainId ? destinations[route.chainId] : null;

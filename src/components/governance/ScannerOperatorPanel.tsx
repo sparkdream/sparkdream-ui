@@ -19,6 +19,7 @@ import {
   type ServiceTypeConfig,
 } from "@/types/service";
 import type { Group } from "@/types/commons";
+import { deferEffect } from "@/lib/deferEffect";
 
 // The council that hires scanners unless the form says otherwise (the
 // launcher's default too): x/service needs a commons group policy address
@@ -153,9 +154,9 @@ export default function ScannerOperatorPanel({ onChanged }: { onChanged?: () => 
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const published = useMemo(() => (operator ? parseOperatorMetadata(operator.metadata) : null), [operator]);
   const groupName = (addr: string) => groups.find((g) => g.policy_address === addr)?.index;

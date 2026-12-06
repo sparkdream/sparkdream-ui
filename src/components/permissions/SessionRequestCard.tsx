@@ -9,6 +9,7 @@ import { SessionMsgTypeUrls } from "@/lib/tx";
 import { formatSpark, truncateAddress } from "@/lib/utils";
 import { msgTypeLabel } from "@/lib/grants";
 import { ConsentNotice, fmtDate } from "./fields";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 /**
  * A session key someone else minted and asks this account to grant: the
@@ -81,6 +82,9 @@ export default function SessionRequestCard({
   onCancel: () => void;
 }) {
   const { signerAddress, signAndBroadcast } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { config: { denom: DENOM, displayDenom: DISPLAY } } = useChainConfig();
   const [granted, setGranted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -100,7 +104,7 @@ export default function SessionRequestCard({
     };
   }, [req]);
 
-  const expired = req ? req.expires.getTime() <= Date.now() : false;
+  const expired = req ? clockNow > 0 && req.expires.getTime() <= clockNow * 1000 : false;
   const wrongAccount = req ? signerAddress !== req.granter : false;
   const title = useMemo(() => (req?.label ? `Grant the ${req.label}'s session key` : "Grant a session key"), [req]);
 

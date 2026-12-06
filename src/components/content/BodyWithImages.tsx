@@ -12,6 +12,7 @@ import { splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
 import { arweaveGateway, loadVerifiedImage } from "@/lib/contentScan/media";
 import { copyFetchTarget, copyMade, requestHref } from "@/lib/storageCopy";
 import { bodyImages, type BodyFormat } from "@/lib/contentScan/bodyFormat";
+import { deferEffect } from "@/lib/deferEffect";
 
 // A body that has already passed the scanner display policy (useScannedBody),
 // with its embedded image links rendered as images. The text stays plain
@@ -96,11 +97,11 @@ function CopyUnderImage({
   // The dream's own image is gone: the copy takes its place by itself for a
   // reader who lets images load.
   const stepIn = imageFailed && !imageShown && !full && allowed && made && auto && !busy && !error;
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (stepIn) void load();
     // `load` reads the current state; stepIn says when to run it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepIn]);
+  }), [stepIn]);
 
   let line: string;
   if (state.refused) line = "Permanent copy not available on this site.";

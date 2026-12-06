@@ -23,6 +23,7 @@ import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { LostImagesNotice, WaitingCopiesPanel, useDraftCopies, useLostImages } from "@/components/storage/DraftCopies";
 import { clearDraft, editScope, loadDraft, saveDraft, type DraftCopy } from "@/lib/dreamDraft";
 import { invalidateStorage } from "@/lib/storageApi";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface EditPostFormProps {
   post: Post;
@@ -60,7 +61,7 @@ export default function EditPostForm({ post }: EditPostFormProps) {
   // saved to the chain or discarded, and nothing may bring the draft back.
   const pendingSave = useRef<(() => void) | null>(null);
   const draftDone = useRef(false);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address || draftRead === draftOwner) return;
     // Another account's unsaved edit goes under its own key first.
     pendingSave.current?.();
@@ -90,7 +91,7 @@ export default function EditPostForm({ post }: EditPostFormProps) {
     setDraftRead(draftOwner);
     // The published dream is only what the form goes back to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, chain.chainId, scope, draftOwner, draftRead]);
+  }), [address, chain.chainId, scope, draftOwner, draftRead]);
   // Only an edit that differs from the published dream, or has a copy on its
   // way, is worth keeping.
   const changed =

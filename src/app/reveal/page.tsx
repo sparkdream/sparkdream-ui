@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { deferEffect } from "@/lib/deferEffect";
 import Link from "next/link";
 import { useWallet } from "@/contexts/WalletContext";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
@@ -42,6 +43,15 @@ export default function RevealPage() {
   const [paramsOpen, setParamsOpen] = useLocalStorageBoolean("reveal-params-open", false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // `?contribution=<id>` opens a contribution directly (links from a spark
+  // that is about it). Read once on mount; digits only.
+  useEffect(() => deferEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("contribution");
+    if (id && /^\d+$/.test(id)) {
+      setSelectedId(id);
+      setView("detail");
+    }
+  }), []);
   const [listKey, setListKey] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState("");

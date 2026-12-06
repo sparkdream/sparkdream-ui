@@ -12,6 +12,8 @@ import BlockEta from "@/components/BlockEta";
 import type { Initiative, InitiativeSponsorshipResponse, RepProject } from "@/types/rep";
 import { InitiativeStatus } from "@/types/rep";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { useIsActiveMember } from "@/hooks/useIsActiveMember";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   initiative: Initiative;
@@ -117,9 +119,9 @@ export default function InitiativeSparkPanel({ initiative, project, isOpsCommitt
     setLoading(false);
   }, [id, tier]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const refresh = async () => {
     await load();
@@ -148,7 +150,7 @@ export default function InitiativeSparkPanel({ initiative, project, isOpsCommitt
   const sponsorshipDisabled = params !== null && params.minSponsorship === ZERO;
   const affiliated =
     !!address &&
-    [initiative.assignee, initiative.apprentice, initiative.creator, project?.creator].some((a) => isMine(a));
+    [initiative.assignee, initiative.creator, project?.creator, ...(project?.admins || [])].some((a) => isMine(a));
   const alreadySponsoring = mine.length > 0;
   const slotsFull =
     params !== null &&
@@ -156,12 +158,18 @@ export default function InitiativeSparkPanel({ initiative, project, isOpsCommitt
     individualCount >= params.maxContributions &&
     !alreadySponsoring;
 
-  // Reserving project SPARK: project creator or Operations Committee, on a
+  // Reserving project SPARK: project creator, an admin or Operations Committee, on a
   // budget-backed project that holds escrowed SPARK. Three chain bounds
   // (spark_pay.go ReserveInitiativeSpark): the project's unreserved SPARK, the
   // initiative's DREAM share of the project, and the tier's max_spark.
   const approvedSpark = toBig(project?.approved_spark);
-  const canReserveRole = !!address && !!project && (isMine(project.creator) || isOpsCommitteeMember);
+  // The creator and admins reserve only while they are active members; the
+  // Operations Committee path does not depend on it.
+  const inactiveMember = useIsActiveMember(address) === false;
+  const canReserveRole =
+    !!address &&
+    !!project &&
+    ((!inactiveMember && (isMine(project.creator) || (project.admins || []).some((a) => isMine(a)))) || isOpsCommitteeMember);
   let reserveRoom: bigint | null = null;
   if (project && approvedSpark > ZERO && params) {
     const unreserved = approvedSpark - toBig(project.spent_spark) - toBig(project.allocated_spark);
@@ -302,8 +310,8 @@ export default function InitiativeSparkPanel({ initiative, project, isOpsCommitt
         <div className="mt-2">
           {affiliated ? (
             <p className="text-xs text-zinc-500">
-              The assignee, apprentice, initiative creator and project creator can&apos;t sponsor this
-              initiative.
+              The assignee, the initiative creator, and the project&apos;s creator and admins can&apos;t
+              sponsor this initiative.
             </p>
           ) : slotsFull ? (
             <p className="text-xs text-zinc-500">This initiative has reached its limit of sponsors.</p>

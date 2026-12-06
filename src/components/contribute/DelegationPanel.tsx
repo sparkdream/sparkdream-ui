@@ -28,6 +28,7 @@ import type {
   UnbondingDelegation,
   Validator,
 } from "@/types/staking";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface RewardEntry {
   validator_address: string;
@@ -107,9 +108,9 @@ export default function DelegationPanel() {
     }
   }, [address, config.denom]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchAll();
-  }, [fetchAll]);
+  }), [fetchAll]);
 
   const validatorByAddr = useMemo(() => {
     const m = new Map<string, Validator>();

@@ -15,6 +15,7 @@ import { nowSeconds, partialUnstakeMsg } from "@/lib/stakeFunding";
 import {
   contentConviction,
   getCollectParams,
+  getContentRep,
   getParams as getBlogParams,
   memberStakePool,
   stakesByStaker,
@@ -25,15 +26,22 @@ import { RepMsgTypeUrls } from "@/lib/tx";
 import { txErrorMessage } from "@/lib/errors";
 import { formatMicroDream, microToInput, toMicro } from "@/lib/stakeAmount";
 import { StakeTargetType } from "@/types/rep";
-import type { RepStake } from "@/types/rep";
+import type { ContentRepResponse, RepStake } from "@/types/rep";
 
 type StakeTargetKey = (typeof StakeTargetType)[keyof typeof StakeTargetType];
 
 const CONTENT_TYPES = new Set<string>([
   StakeTargetType.BLOG_CONTENT,
   StakeTargetType.BLOG_REPLY_CONTENT,
+  StakeTargetType.FORUM_CONTENT,
   StakeTargetType.COLLECTION_CONTENT,
 ]);
+
+// Content nobody but its author can hide earns the author reputation only
+// while it carries an author bond (x/rep content_rep_min_author_bond): an
+// upheld content challenge, which needs the bond, is the only verdict that
+// can take that reputation back.
+const BOND_GATED_REP = new Set<string>([StakeTargetType.BLOG_CONTENT, StakeTargetType.BLOG_REPLY_CONTENT]);
 
 const NOUNS: Record<string, string> = {
   [StakeTargetType.PROJECT]: "project",
@@ -41,11 +49,12 @@ const NOUNS: Record<string, string> = {
   [StakeTargetType.TAG]: "tag",
   [StakeTargetType.BLOG_CONTENT]: "dream",
   [StakeTargetType.BLOG_REPLY_CONTENT]: "reply",
+  [StakeTargetType.FORUM_CONTENT]: "spark",
   [StakeTargetType.COLLECTION_CONTENT]: "collection",
 };
 
 export interface StakeOnTargetProps {
-  /** One of PROJECT, MEMBER, TAG, BLOG_CONTENT, BLOG_REPLY_CONTENT, COLLECTION_CONTENT. */
+  /** One of PROJECT, MEMBER, TAG, BLOG_CONTENT, BLOG_REPLY_CONTENT, FORUM_CONTENT, COLLECTION_CONTENT. */
   targetType: StakeTargetKey;
   /** Numeric id (project, post, reply, collection). */
   targetId?: string;
@@ -79,7 +88,7 @@ function sumMine(stakes: RepStake[], isMine: (a: string) => boolean): bigint {
 
 /**
  * Inline MsgStake for one target, so a reader can back a project, member,
- * tag, dream, reply or collection where they see it instead of finding it
+ * tag, dream, reply, spark or collection where they see it instead of finding it
  * again on the Staking page. Shows what is staked there now; the stake form
  * opens on demand. Unstaking and rewards stay on the Staking page.
  */
@@ -121,6 +130,28 @@ export default function StakeOnTarget({
   const [fundId, setFundId] = useState<string | null>(null);
   const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [threshold, setThreshold] = useState(0);
+  // What the stakes on this content earned its author this season (x/rep
+  // content_rep, chain v1.1.3). Read in the full layout only, so a thread of
+  // compact reply controls does not send one request each.
+  const [contentRep, setContentRep] = useState<ContentRepResponse | null>(null);
+  useEffect(() => {
+    if (!isContent || compact || !targetId) return;
+    let active = true;
+    getContentRep(typeNum, targetId)
+      .then((r) => { if (active) setContentRep(r); })
+      .catch(() => { /* none recorded, or a node before v1.1.3 */ });
+    return () => { active = false; };
+  }, [isContent, compact, typeNum, targetId]);
+  const repEarned = parseFloat(contentRep?.total || "0") || 0;
+  const repNote = contentRep?.record?.barred
+    ? `A challenge against this ${noun} was upheld, so stakes on it no longer earn the author reputation.`
+    : repEarned > 0
+      ? `Stakes on this ${noun} have earned its author ${repEarned.toFixed(2)} reputation this season${
+          contentRep?.record?.amounts?.length
+            ? ` (${contentRep.record.amounts.map((a) => `#${a.tag}`).join(", ")})`
+            : ""
+        }.`
+      : null;
 
   useEffect(() => {
     if (!renewal) return;
@@ -300,7 +331,12 @@ export default function StakeOnTarget({
       case StakeTargetType.TAG:
         return `Earns a share of ${dream} from initiatives tagged #${targetIdentifier}.`;
       default:
-        return `Adds conviction to this ${noun}. Content stakes earn no rewards.`;
+        // Content stakes pay the staker nothing. From an Established or
+        // higher member they earn the author reputation in the content's
+        // tags, which a verdict against the content takes back.
+        return BOND_GATED_REP.has(targetType)
+          ? `Adds conviction to this ${noun} and earns you no rewards. From an Established or higher member it also earns the author reputation, while the ${noun} carries an author bond.`
+          : `Adds conviction to this ${noun} and earns you no rewards. From an Established or higher member it also earns the author reputation.`;
     }
   })();
 
@@ -366,6 +402,7 @@ export default function StakeOnTarget({
       </div>
 
       {!compact && <p className="mt-1.5">{explainer}</p>}
+      {repNote && <p className="mt-1">{repNote}</p>}
       {renewalNote && <p className="mt-1 text-emerald-400/80">{renewalNote}</p>}
       {blocked && connected && isMember === true && (!compact || defaultOpen) && <p className="mt-1 text-zinc-500">{blocked}</p>}
       {defaultOpen && connected && isMember === false && <p className="mt-1 text-zinc-500">Only members can stake {dream}.</p>}

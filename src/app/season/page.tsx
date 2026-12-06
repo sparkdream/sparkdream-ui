@@ -1,5 +1,6 @@
 "use client";
 
+import ProfileEditor from "@/components/profile/ProfileEditor";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -47,6 +48,7 @@ import type {
 } from "@/types/season";
 import ErrorState from "@/components/ErrorState";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 type View =
   | "overview"
@@ -279,10 +281,10 @@ export default function SeasonPage() {
     }
   }, [connected, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!ready) return;
     loadAll();
-  }, [ready, loadAll]);
+  }), [ready, loadAll]);
 
   const earnedAchievements = useMemo(
     () => new Set(profile?.achievements || []),
@@ -411,26 +413,6 @@ export default function SeasonPage() {
       await reloadProfile();
     } catch (err) {
       setToast(err instanceof Error ? err.message : "Failed to set display name");
-    } finally {
-      setTxPending(null);
-    }
-  };
-
-  const handleSetUsername = async (username: string) => {
-    if (!address) return;
-    try {
-      setTxPending("__username__");
-      setToast(null);
-      await signAndBroadcast([
-        {
-          typeUrl: SeasonMsgTypeUrls.SetUsername,
-          value: { creator: address, username },
-        },
-      ]);
-      setToast("Username updated");
-      await reloadProfile();
-    } catch (err) {
-      setToast(err instanceof Error ? err.message : "Failed to set username");
     } finally {
       setTxPending(null);
     }
@@ -973,11 +955,11 @@ export default function SeasonPage() {
             <IdentityView
               key={profile?.address || "disconnected"}
               profile={profile}
+              address={address}
               params={params}
               connected={connected}
               txPending={txPending}
               onSetDisplayName={handleSetDisplayName}
-              onSetUsername={handleSetUsername}
             />
           )}
 
@@ -1120,20 +1102,20 @@ export default function SeasonPage() {
                   "Nomination submitted"
                 )
               }
-              onStake={(id, amount) =>
+              onSupport={(id, contentRef) =>
                 handleNominationTx(
-                  SeasonMsgTypeUrls.StakeNomination,
-                  { creator: address!, nominationId: BigInt(id), amount },
-                  `__stake__:${id}`,
-                  "Stake added"
+                  SeasonMsgTypeUrls.Nominate,
+                  { creator: address!, contentRef, rationale: "" },
+                  `__support__:${id}`,
+                  "Support added"
                 )
               }
-              onUnstake={(id) =>
+              onWithdraw={(id) =>
                 handleNominationTx(
-                  SeasonMsgTypeUrls.UnstakeNomination,
+                  SeasonMsgTypeUrls.WithdrawNomination,
                   { creator: address!, nominationId: BigInt(id) },
-                  `__unstake__:${id}`,
-                  "Stake withdrawn"
+                  `__withdraw__:${id}`,
+                  "Support withdrawn"
                 )
               }
             />
@@ -1315,7 +1297,6 @@ function OverviewView({
             </h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 14 }}>
               <IdentityRow label="Display name" value={profile.display_name || "—"} />
-              <IdentityRow label="Username" value={profile.username || "—"} />
               <IdentityRow
                 label="Display title"
                 value={
@@ -1724,7 +1705,7 @@ function ProfileCard({
         <MemberAvatar address={profile.address} size="lg" />
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 600, color: "var(--ink)" }}>
-            {profile.display_name || profile.username || "Unnamed"}
+            {profile.display_name || "Unnamed"}
           </div>
           {displayTitle && (
             <div style={{ fontSize: 11, color: "var(--violet-hi)" }}>◆ {displayTitle}</div>
@@ -2157,22 +2138,21 @@ function QuestsView({
 
 function IdentityView({
   profile,
+  address,
   params,
   connected,
   txPending,
   onSetDisplayName,
-  onSetUsername,
 }: {
   profile: MemberProfile | null;
+  /** The connected member; MsgSetProfile creates the season profile if there is none. */
+  address: string | null | undefined;
   params: SeasonParams | null;
   connected: boolean;
   txPending: string | null;
   onSetDisplayName: (name: string) => void;
-  onSetUsername: (username: string) => void;
 }) {
-  const dream = useDreamDenom();
   const [name, setName] = useState(profile?.display_name || "");
-  const [uname, setUname] = useState(profile?.username || "");
 
   if (!connected) {
     return (
@@ -2194,15 +2174,8 @@ function IdentityView({
   const nameMin = params?.display_name_min_length ?? 1;
   const nameMax = params?.display_name_max_length ?? 50;
   const nameCooldown = params?.display_name_change_cooldown_epochs ?? "0";
-  const unameMin = params?.username_min_length ?? 3;
-  const unameMax = params?.username_max_length ?? 20;
-  const unameCooldown = params?.username_change_cooldown_epochs ?? "0";
-  const unameCost = params?.username_cost_dream ?? "0";
-
   const nameValid = name.length >= nameMin && name.length <= nameMax;
-  const unameValid = uname.length >= unameMin && uname.length <= unameMax;
   const nameChanged = name !== (profile?.display_name || "");
-  const unameChanged = uname !== (profile?.username || "");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -2236,36 +2209,6 @@ function IdentityView({
         />
       </FormCard>
 
-      <FormCard
-        title="Username"
-        hint={`${unameMin}–${unameMax} chars · cooldown ${unameCooldown} epochs · costs ${formatNum(unameCost)} ${dream} to change`}
-      >
-        <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-          <input
-            className="sd-input-like"
-            value={uname}
-            onChange={(e) => setUname(e.target.value.toLowerCase())}
-            placeholder="username"
-            style={identityInputStyle}
-            maxLength={unameMax}
-          />
-          <button
-            type="button"
-            className="sd-btn sd-btn-primary"
-            onClick={() => onSetUsername(uname)}
-            disabled={!unameValid || !unameChanged || txPending === "__username__"}
-          >
-            {txPending === "__username__" ? "Saving…" : "Save"}
-          </button>
-        </div>
-        <IdentityMeta
-          rows={[
-            ["Current", profile?.username || "—"],
-            ["Last changed", formatNum(profile?.last_username_change_epoch) + " (epoch)"],
-          ]}
-        />
-      </FormCard>
-
       <FormCard title="Display title" hint="Managed on the Titles tab">
         <div style={{ fontSize: 14, color: "var(--ink-soft)" }}>
           {profile?.display_title ? (
@@ -2275,6 +2218,10 @@ function IdentityView({
           )}
         </div>
       </FormCard>
+
+      {/* Bio, links and avatar: pointers to the member's own post, collection
+          and token (MsgSetProfile). */}
+      {address && <ProfileEditor key={address} address={address} />}
     </div>
   );
 }
@@ -3160,8 +3107,8 @@ function NominationsView({
   isRepMember,
   txPending,
   onNominate,
-  onStake,
-  onUnstake,
+  onSupport,
+  onWithdraw,
 }: {
   subview: NominationSubview;
   setSubview: (s: NominationSubview) => void;
@@ -3174,8 +3121,8 @@ function NominationsView({
   isRepMember: boolean | null;
   txPending: string | null;
   onNominate: (contentRef: string, rationale: string) => void;
-  onStake: (id: string, amount: string) => void;
-  onUnstake: (id: string) => void;
+  onSupport: (id: string, contentRef: string) => void;
+  onWithdraw: (id: string) => void;
 }) {
   const { isMine } = useMyAliases();
   if (subview === "create") {
@@ -3219,7 +3166,7 @@ function NominationsView({
       : nominations;
 
   const sorted = [...list].sort(
-    (a, b) => Number(b.conviction || 0) - Number(a.conviction || 0)
+    (a, b) => Number(b.supporter_count || 0) - Number(a.supporter_count || 0)
   );
 
   if (sorted.length === 0) {
@@ -3259,7 +3206,7 @@ function NominationsView({
     );
   }
 
-  const minConviction = Number(params?.retro_reward_min_conviction || 0);
+  const minSupporters = Number(params?.retro_reward_min_supporters || 0);
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 14 }}>
@@ -3267,13 +3214,13 @@ function NominationsView({
         <NominationCard
           key={n.id}
           nomination={n}
-          minConviction={minConviction}
+          minSupporters={minSupporters}
           address={address}
           connected={connected}
           isRepMember={isRepMember}
           txPending={txPending}
-          onStake={onStake}
-          onUnstake={onUnstake}
+          onSupport={onSupport}
+          onWithdraw={onWithdraw}
         />
       ))}
     </div>
@@ -3282,31 +3229,30 @@ function NominationsView({
 
 function NominationCard({
   nomination,
-  minConviction,
+  minSupporters,
   connected,
   isRepMember,
   txPending,
-  onStake,
-  onUnstake,
+  onSupport,
+  onWithdraw,
 }: {
   nomination: Nomination;
-  minConviction: number;
+  minSupporters: number;
   address: string | null;
   connected: boolean;
   isRepMember: boolean | null;
   txPending: string | null;
-  onStake: (id: string, amount: string) => void;
-  onUnstake: (id: string) => void;
+  onSupport: (id: string, contentRef: string) => void;
+  onWithdraw: (id: string) => void;
 }) {
   const aliases = useMyAliases();
-  const dream = useDreamDenom();
-  const canStake = isRepMember === true;
-  const [stakeInput, setStakeInput] = useState("");
-  const conviction = Number(nomination.conviction || 0);
-  const pct = minConviction > 0 ? Math.min(100, Math.round((conviction / minConviction) * 100)) : 0;
+  const canSupport = isRepMember === true;
+  const supporters = Number(nomination.supporter_count || 0);
+  const pct = minSupporters > 0 ? Math.min(100, Math.round((supporters / minSupporters) * 100)) : 0;
   const isMine = aliases.isMine(nomination.nominator);
-  const stakeKey = `__stake__:${nomination.id}`;
-  const unstakeKey = `__unstake__:${nomination.id}`;
+  const isAuthor = !!nomination.author && aliases.isMine(nomination.author);
+  const supportKey = `__support__:${nomination.id}`;
+  const withdrawKey = `__withdraw__:${nomination.id}`;
 
   return (
     <div
@@ -3355,63 +3301,62 @@ function NominationCard({
       <div style={{ fontSize: 11, color: "var(--ink-mute)" }}>
         Nominated by{" "}
         <CopyableAddress style={{ fontFamily: "var(--font-mono), monospace" }} address={nomination.nominator} />
+        {nomination.author && (
+          <>
+            {" "}· author{" "}
+            <CopyableAddress style={{ fontFamily: "var(--font-mono), monospace" }} address={nomination.author} />
+          </>
+        )}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 12 }}>
         <div>
-          <div style={{ color: "var(--ink-mute)" }}>Staked</div>
-          <div style={{ color: "var(--ink)", fontWeight: 600 }}>
-            {formatDec(nomination.total_staked)} {dream}
+          <div style={{ color: "var(--ink-mute)" }}>
+            Counted supporters{minSupporters > 0 && ` · needs ${minSupporters}`}
           </div>
+          <div style={{ color: "var(--ink)", fontWeight: 600 }}>{formatNum(String(supporters))}</div>
         </div>
         <div>
-          <div style={{ color: "var(--ink-mute)" }}>
-            Conviction{minConviction > 0 && ` · min ${formatDec(String(minConviction))}`}
-          </div>
+          <div style={{ color: "var(--ink-mute)" }}>All supporters</div>
           <div style={{ color: "var(--ink)", fontWeight: 600 }}>
-            {formatDec(nomination.conviction)}
+            {formatNum(String(nomination.total_supporters || 0))}
           </div>
         </div>
       </div>
-      {minConviction > 0 && !nomination.rewarded && (
+      {minSupporters > 0 && !nomination.rewarded && (
         <div style={{ height: 3, background: "var(--panel-2)", borderRadius: 999, overflow: "hidden" }}>
           <div
             style={{
               height: "100%",
               width: `${pct}%`,
-              background: conviction >= minConviction ? "var(--green)" : "var(--violet)",
+              background: supporters >= minSupporters ? "var(--green)" : "var(--violet)",
             }}
           />
         </div>
       )}
       {connected && !nomination.rewarded && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "stretch" }}>
-          <input
-            style={{ ...identityInputStyle, flex: 1, minWidth: 100 }}
-            placeholder="Amount"
-            value={stakeInput}
-            onChange={(e) => setStakeInput(e.target.value)}
-            inputMode="decimal"
-            disabled={!canStake}
-          />
           <button
             type="button"
             className="sd-btn sd-btn-primary"
-            onClick={() => {
-              onStake(nomination.id, stakeInput);
-              setStakeInput("");
-            }}
-            disabled={!canStake || !stakeInput || Number(stakeInput) <= 0 || txPending === stakeKey}
-            title={!canStake ? "Only existing members can stake on nominations" : undefined}
+            onClick={() => onSupport(nomination.id, nomination.content_ref)}
+            disabled={!canSupport || txPending === supportKey}
+            title={
+              !canSupport
+                ? "Only members can support nominations"
+                : isAuthor
+                  ? "Support from the content's author is recorded but never counts"
+                  : undefined
+            }
           >
-            {txPending === stakeKey ? "Staking…" : "Stake"}
+            {txPending === supportKey ? "Supporting…" : "Support"}
           </button>
           <button
             type="button"
             className="sd-btn-ghost"
-            onClick={() => onUnstake(nomination.id)}
-            disabled={txPending === unstakeKey}
+            onClick={() => onWithdraw(nomination.id)}
+            disabled={!canSupport || txPending === withdrawKey}
           >
-            {txPending === unstakeKey ? "Unstaking…" : "Unstake"}
+            {txPending === withdrawKey ? "Withdrawing…" : "Withdraw support"}
           </button>
         </div>
       )}
@@ -3436,7 +3381,7 @@ function NominateForm({
   const maxLen = Number(params?.nomination_rationale_max_length || 500);
   const minTrust = params?.nomination_min_trust_level;
   const maxPerMember = params?.max_nominations_per_member;
-  const minStake = params?.nomination_min_stake;
+  const minSupporters = params?.retro_reward_min_supporters;
 
   if (!connected) {
     return (
@@ -3473,8 +3418,9 @@ function NominateForm({
         Nominate a contribution
       </h3>
       <div style={{ fontSize: 12, color: "var(--ink-mute)", lineHeight: 1.55 }}>
-        Point to a past contribution that deserves retroactive {dream} rewards. Other members stake
-        conviction on nominations; top-conviction picks share the season&apos;s retro budget.
+        Point to a past contribution that deserves retroactive {dream} rewards. Each member adds one
+        voice of support, with nothing staked; the nominations with the most counted supporters share
+        the season&apos;s retro budget, paid to the content&apos;s author.
       </div>
 
       <div>
@@ -3527,12 +3473,10 @@ function NominateForm({
             <div style={{ color: "var(--ink-soft)", fontWeight: 500 }}>{String(maxPerMember)}</div>
           </div>
         )}
-        {minStake !== undefined && minStake !== null && (
+        {minSupporters !== undefined && minSupporters !== null && (
           <div>
-            <div>Min stake (for stakers)</div>
-            <div style={{ color: "var(--ink-soft)", fontWeight: 500 }}>
-              {formatDec(String(minStake))} {dream}
-            </div>
+            <div>Supporters needed</div>
+            <div style={{ color: "var(--ink-soft)", fontWeight: 500 }}>{String(minSupporters)}</div>
           </div>
         )}
       </div>
@@ -3630,9 +3574,9 @@ function RetroRewardsView({
               </div>
             </div>
             <div style={{ textAlign: "right", fontSize: 11, color: "var(--ink-mute)" }}>
-              <div>Conviction</div>
+              <div>Supporters</div>
               <div style={{ color: "var(--ink-soft)", fontWeight: 500 }}>
-                {formatDec(r.conviction)}
+                {formatNum(String(r.supporter_count || 0))}
               </div>
             </div>
             <div style={{ textAlign: "right" }}>

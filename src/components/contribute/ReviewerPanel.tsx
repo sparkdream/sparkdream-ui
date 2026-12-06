@@ -40,6 +40,8 @@ import type {
   RoleRewardPoolStatus,
 } from "@/types/rep";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 const REVIEWER_ROLE = RoleType.INITIATIVE_REVIEWER;
 // The pool key x/rep reports for this role in RoleRewardPools.
@@ -121,6 +123,9 @@ function windowedAccuracy(activity: RoleActivity | null): { pct: number; resolve
  */
 export default function ReviewerPanel() {
   const dream = useDreamDenom();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { address, connected, signAndBroadcast } = useWallet();
   const isMember = useIsRepMember(address);
   const cannotBond = address ? isMember === false : false;
@@ -201,9 +206,9 @@ export default function ReviewerPanel() {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const bondTx = async (typeUrl: string, amountMicro: string, key: string) => {
     if (!address) return;
@@ -510,7 +515,7 @@ export default function ReviewerPanel() {
               role acts on, so it is worth saying plainly. */}
           {activity?.overturn_cooldown_until &&
             activity.overturn_cooldown_until !== "0" &&
-            Number(activity.overturn_cooldown_until) * 1000 > Date.now() && (
+            Number(activity.overturn_cooldown_until) > clockNow && (
             <p className="mt-3 rounded-lg border border-amber-800/50 bg-amber-900/15 px-3 py-2 text-xs text-amber-300">
               A lost appeal has you on cooldown until{" "}
               {new Date(Number(activity.overturn_cooldown_until) * 1000).toLocaleString()}. New

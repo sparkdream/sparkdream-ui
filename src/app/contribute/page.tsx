@@ -13,6 +13,7 @@ import InvitationPanel from "@/components/contribute/InvitationPanel";
 import ReviewerPanel from "@/components/contribute/ReviewerPanel";
 import ConnectPrompt from "@/components/layout/ConnectPrompt";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 type View = "profile" | "staking" | "delegate" | "invitations" | "review" | "members" | "projects" | "initiatives";
 
@@ -49,9 +50,9 @@ function ReputationPageInner() {
   // URL for reload/back-forward/deep-link — including external Links such as the
   // "member" link in member-only notices on this very page.
   const [selectedView, setSelectedView] = useState<View | null>(urlView);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setSelectedView(urlView);
-  }, [urlView]);
+  }), [urlView]);
 
   const view: View = selectedView ?? (connected ? "profile" : "members");
   const [accountOpen, setAccountOpen] = useState(true);

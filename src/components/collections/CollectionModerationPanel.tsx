@@ -20,6 +20,7 @@ import {
 import type { CollectionFlag, HideRecord } from "@/types/collect";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   onViewCollection?: (collectionId: string) => void;
@@ -102,9 +103,9 @@ export default function CollectionModerationPanel({ onViewCollection }: Props) {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const handleHide = async (f: CollectionFlag) => {
     if (!address) return;

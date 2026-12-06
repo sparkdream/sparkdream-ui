@@ -9,6 +9,7 @@ import { BountyStatus, BOUNTY_STATUS_LABELS } from "@/types/forum";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 function bountyStatusBadge(status: string) {
   const colors: Record<string, string> = {
@@ -82,9 +83,9 @@ export default function BountyList({ mode, onSelectThread }: BountyListProps) {
     }
   }, [nextKey, loadingMore, matchesMode]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchBounties();
-  }, [fetchBounties]);
+  }), [fetchBounties]);
 
   if (loading) {
     return (

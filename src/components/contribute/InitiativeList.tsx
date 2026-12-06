@@ -10,6 +10,7 @@ import {
   availableInitiatives,
   initiativesByAssignee,
   initiativesByCreator,
+  initiativesOfferedTo,
   listRepProjects,
   initiativeConviction,
   listRepMembers,
@@ -18,15 +19,19 @@ import {
   getRepParams,
 } from "@/lib/api";
 import type { InitiativeSortKey } from "@/lib/api";
-import { truncateAddress, formatDurationApprox, formatSpark, parseSparkToUspark } from "@/lib/utils";
+import { truncateAddress, formatDurationApprox, formatSpark, formatTime, parseSparkToUspark } from "@/lib/utils";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useBlockClock, formatBlockEta } from "@/hooks/useBlockClock";
-import { useCommonsCouncil } from "@/hooks/useCommonsCouncil";
+import { useProjectOps } from "@/hooks/useProjectOps";
+import { useIsActiveMember } from "@/hooks/useIsActiveMember";
+import { projectReviewCommittee } from "@/lib/projectCouncil";
 import { useDisplayName } from "@/hooks/useDisplayName";
 import { buildCreateTagMsgs, useCanCreateTags, useTagRegistry } from "@/lib/tags";
 import TagPicker from "@/components/contribute/TagPicker";
 import { RepMsgTypeUrls } from "@/lib/tx";
 import CopyableAddress from "@/components/CopyableAddress";
+import ActionBanner from "@/components/ActionBanner";
+import { AddressInput, useResolvedAddress } from "@/components/permissions/fields";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
 import { loadRepMember } from "@/lib/repMember";
 import { useConvictionClock } from "@/hooks/useConvictionClock";
@@ -42,6 +47,7 @@ import {
   CriteriaType,
   CriteriaTypeValue,
   CRITERIA_TYPE_LABELS,
+  liveOffer,
 } from "@/types/rep";
 import {
   initiativeTierFromJSON,
@@ -57,12 +63,14 @@ import InitiativeBountyPanel from "@/components/contribute/InitiativeBountyPanel
 import InitiativeSparkPanel from "@/components/contribute/InitiativeSparkPanel";
 import { useSearchShortcut } from "@/hooks/useSearchShortcut";
 import ErrorState from "@/components/ErrorState";
+import Discussions from "@/components/forum/Discussions";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
-type Tab = "all" | "available" | "mine" | "authored";
+type Tab = "all" | "available" | "offered" | "mine" | "authored";
 
 // Terminal statuses: nothing further can happen to an initiative in one of
 // these. They're hidden by default so finished and retired work (including
@@ -568,7 +576,7 @@ function ConvictionMeter({
     `Counted toward completion: ${fmtConv(counted)} of ${fmtConv(required)} (total staked conviction ${fmtConv(current)}).`,
     showExternal
       ? `External conviction (solid) comes from members unaffiliated with the work: not the assignee, the initiative's author, the project's creator, or members linked to them by invitation. At least ${ratioText} of the threshold (${fmtConv(externalRequired)}) must be external${
-          selfAssigned ? ", raised from the usual share because the assignee authored the initiative or created its project" : ""
+          selfAssigned ? ", raised from the usual share because the assignee authored the initiative or runs its project" : ""
         }. External now: ${fmtConv(externalCurrent)}.`
       : "",
     showExternal
@@ -686,6 +694,10 @@ export default function InitiativeList() {
   // One shared timer for the whole page drives every time-dependent conviction
   // figure below. See useConvictionClock for why this is not a per-row interval.
   const clockSeconds = useConvictionClock();
+  // When this component mounted, for the first render in which the shared
+  // clock is still 0. A lazy initializer, since Date.now() must not be read
+  // while rendering.
+  const [mountSeconds] = useState(() => Math.floor(Date.now() / 1000));
   const [expanded, setExpanded] = useState<string | null>(null);
   // Conviction recomputed on demand, keyed by initiative id.
   //
@@ -715,6 +727,11 @@ export default function InitiativeList() {
   useSearchShortcut(searchRef);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
+  // Outcome of an action that leaves the row looking the same, such as an
+  // offer: the initiative stays OPEN, so the row has to say what happened.
+  const [actionNotice, setActionNotice] = useState<{ id: string; message: string } | null>(null);
+  // Page-level outcome, for an initiative created with an offer.
+  const [listNotice, setListNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -728,17 +745,40 @@ export default function InitiativeList() {
     () => new Map(projects.map((p) => [p.id, p.name])),
     [projects],
   );
-  // Project creators may assign anyone; so may the Commons Operations
-  // Committee. Anyone else can only take an initiative themselves — mirrors
-  // msg_server_assign_initiative.go's authorization check.
+  // A project's creator, its admins and the Operations Committee may offer an
+  // initiative to a member, close it and reserve SPARK for it; anyone else can
+  // only take an initiative themselves (msg_server_assign_initiative.go).
+  // Nobody can put another member's name on one: naming someone else records
+  // an offer the member takes up.
   const projectCreatorById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.creator])),
     [projects],
   );
-  const { isOpsCommitteeMember } = useCommonsCouncil(address ?? null);
+  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  // The connected member runs the project: its creator or one of its admins
+  // (chain v1.1.3). Admins share the creator's powers over its initiatives and
+  // are insiders on its work in the same way.
+  const runsProject = useCallback(
+    (projectId: string) => {
+      const p = projectById.get(projectId);
+      return !!p && (isMine(p.creator) || (p.admins || []).some((a) => isMine(a)));
+    },
+    [projectById, isMine],
+  );
+  // Only an active member runs a project: a zeroed or inactive creator or
+  // admin stays an insider on its work but holds none of the power (offer,
+  // close). Unknown status keeps the controls and lets the chain decide.
+  const inactiveMember = useIsActiveMember(address ?? null) === false;
+  const managesProject = useCallback(
+    (projectId: string) => !inactiveMember && runsProject(projectId),
+    [inactiveMember, runsProject],
+  );
+  // The Operations Committee an initiative handler accepts is the one of the
+  // project's own council (chain v1.1.3), so the check is per project.
+  const isOpsFor = useProjectOps(address ?? null);
 
-  // Assign-to-member picker: which initiative it's open for, the chosen
-  // assignee, and the member list backing it (loaded on first open).
+  // Offer picker: which initiative it's open for, the member the work is
+  // offered to, and the member list backing it (loaded on first open).
   const [assignPickerFor, setAssignPickerFor] = useState<string | null>(null);
   const [assignTarget, setAssignTarget] = useState("");
   const [members, setMembers] = useState<RepMember[]>([]);
@@ -871,9 +911,9 @@ export default function InitiativeList() {
   // shareable and so Projects can deep-link into its own initiatives.
   const urlProject = searchParams.get("project") || "";
   const [projectFilter, setProjectFilter] = useState(urlProject);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setProjectFilter(urlProject);
-  }, [urlProject]);
+  }), [urlProject]);
 
   // `?initiative=<id>` opens one initiative directly — that's how the Review
   // queue links to the work it wants a verdict on. The list is paginated, so
@@ -881,12 +921,12 @@ export default function InitiativeList() {
   // prefixed id) rather than assumed to be on the current page, and closed
   // statuses are unhidden so a completed one still resolves.
   const urlInitiative = searchParams.get("initiative") || "";
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!urlInitiative) return;
     setSearchQuery(`#${urlInitiative}`);
     setShowClosed(true);
     setExpanded(urlInitiative);
-  }, [urlInitiative]);
+  }), [urlInitiative]);
 
   const selectProject = useCallback(
     (id: string) => {
@@ -918,6 +958,11 @@ export default function InitiativeList() {
   // SPARK reserved for the assignee from the project's escrowed SPARK (chain
   // v1.1.2). Budget-backed projects with approved SPARK only.
   const [formSparkReward, setFormSparkReward] = useState("");
+  // MsgCreateInitiative.offer_to: reserves the new initiative for one member
+  // in the same transaction, so it is never open to others in between.
+  // Optional; a name or an address.
+  const [formOfferTo, setFormOfferTo] = useState("");
+  const offerToResolved = useResolvedAddress(formOfferTo);
   // Acceptance criteria: the definition of done, pre-committed before any work
   // starts and immutable afterwards. Optional, and empty by default — an
   // initiative with none can only ever be challenged free-form, which is what
@@ -936,19 +981,19 @@ export default function InitiativeList() {
   // over the tier maximum at creation, and every tier above the cheapest one
   // that fits only raises the reputation floor an assignee has to clear, so the
   // smallest fitting tier is the one that keeps the initiative assignable.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (tierTouched) return;
     const derived = TIER_ORDER.find((t) => {
       const cap = tierConfigs[t]?.maxBudgetMicro ?? BigInt(0);
       return cap > BigInt(0) && budgetMicro <= cap;
     });
     if (derived) setFormTier(derived);
-  }, [budgetMicro, tierConfigs, tierTouched]);
+  }), [budgetMicro, tierConfigs, tierTouched]);
 
   // The connected member's own record, for the "you could not take this on
   // yourself" notice under the form.
   const [myMember, setMyMember] = useState<RepMember | null>(null);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address) {
       setMyMember(null);
       return;
@@ -960,7 +1005,7 @@ export default function InitiativeList() {
     return () => {
       cancelled = true;
     };
-  }, [address]);
+  }), [address]);
 
   const selectedProjectPermissionless = useMemo(
     () => projects.find((p) => p.id === formProjectId)?.permissionless === true,
@@ -1009,6 +1054,19 @@ export default function InitiativeList() {
       const res = await availableInitiatives(page, sortBy);
       if (res.initiatives) {
         return { items: res.initiatives, pageKey: res.pagination?.next_key || null };
+      }
+    } else if (tabSel === "offered") {
+      if (!address) return { items: [], pageKey: null };
+      // initiatives_offered_to (chain v1.1.3): OPEN initiatives with a live
+      // offer to the member. An older node 404s, and the unfiltered list plus
+      // the client-side filter below then finds nothing, as it should.
+      try {
+        const res = await initiativesOfferedTo(address, page, sortBy);
+        if (res.initiatives) {
+          return { items: res.initiatives, pageKey: res.pagination?.next_key || null };
+        }
+      } catch {
+        /* fall through */
       }
     } else if (tabSel === "mine") {
       if (!address) return { items: [], pageKey: null };
@@ -1097,7 +1155,27 @@ export default function InitiativeList() {
     }
   }, []);
 
-  // Members for the assign picker, loaded on first open. Names come from one
+  // How many initiatives are reserved for the connected member right now, for
+  // the notice above the list. Re-read after anything that can take or make
+  // an offer.
+  const [offersToMe, setOffersToMe] = useState(0);
+  const fetchOffersToMe = useCallback(async () => {
+    if (!address) {
+      setOffersToMe(0);
+      return;
+    }
+    try {
+      const res = await initiativesOfferedTo(address, { limit: "50" });
+      setOffersToMe((res.initiatives || []).length);
+    } catch {
+      setOffersToMe(0);
+    }
+  }, [address]);
+  useEffect(() => deferEffect(() => {
+    void fetchOffersToMe();
+  }), [fetchOffersToMe]);
+
+  // Members for the offer picker, loaded on first open. Names come from one
   // reverse-resolve per member — cheap at this list's size, and the label
   // degrades to the bare address when an address has no registered name.
   //
@@ -1131,22 +1209,22 @@ export default function InitiativeList() {
 
   // Default the create form to whichever project is being filtered on, else
   // the first one loaded.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (projects.length === 0) return;
     setFormProjectId((prev) => prev || projectFilter || projects[0].id);
-  }, [projects, projectFilter]);
+  }), [projects, projectFilter]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchInitiatives(tab, projectFilter, sort);
-  }, [tab, projectFilter, sort, fetchInitiatives]);
+  }), [tab, projectFilter, sort, fetchInitiatives]);
 
   // Auto-close the form once we learn the user isn't a member.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (isMember === false) {
       setShowForm(false);
       setCreateError(null);
     }
-  }, [isMember]);
+  }), [isMember]);
 
   const handleCreate = async () => {
     if (!address || !formTitle.trim() || !formProjectId) return;
@@ -1159,6 +1237,12 @@ export default function InitiativeList() {
         setCreateError(`Enter a valid ${sparkDenom} amount`);
         return;
       }
+      const offerTo = formOfferTo.trim() ? offerToResolved.address : "";
+      if (offerTo === null) {
+        setCreateError("Enter the name or address of the member to offer this to, or leave the field empty.");
+        return;
+      }
+      setListNotice(null);
       const tagMsgs = buildCreateTagMsgs(address, formTags, availableTags);
       await signAndBroadcast([
         ...tagMsgs,
@@ -1190,6 +1274,9 @@ export default function InitiativeList() {
             // Optional, declared like budget: left out (undefined) the message
             // signs the same bytes as before the field existed.
             ...(sparkReward && sparkReward !== "0" ? { sparkReward } : {}),
+            // Optional: the member must be active and qualified for the tier,
+            // or the whole message fails and nothing is created.
+            ...(offerTo ? { offerTo } : {}),
             // The definition of done, immutable from here on. Chain commit
             // 70dce72 replaced template_id (which resolved against a registry
             // no message could write to) with these per-initiative criteria.
@@ -1215,8 +1302,12 @@ export default function InitiativeList() {
       setFormTags([]);
       setFormBudget("");
       setFormSparkReward("");
+      setFormOfferTo("");
       setFormCriteria([]);
       setTierTouched(false);
+      if (offerTo && offerTo !== address) {
+        setListNotice("Initiative created and offer sent. They have 7 days to take it.");
+      }
       await fetchInitiatives(tab, projectFilter, sort);
     } catch (err) {
       console.error("Create initiative failed:", err);
@@ -1226,16 +1317,21 @@ export default function InitiativeList() {
     }
   };
 
-  // `assignee` defaults to the signer (self-assign). Assigning anyone else is
-  // only accepted from the parent project's creator or the Commons Operations
-  // Committee — the picker is hidden otherwise, and the chain rejects it
-  // regardless.
+  // `assignee` defaults to the signer, who takes the work at once. Naming
+  // anyone else is an offer (chain v1.1.3): the initiative stays OPEN with
+  // offered_to set, and only that member can take it for the next 7 days, by
+  // sending this same message with themself as assignee. Only the project's
+  // creator, its admins and the Operations Committee may offer; the picker is
+  // hidden otherwise, and the chain rejects it regardless.
   const handleAssign = async (initiativeId: string, assignee?: string) => {
     if (!address) return;
     const target = assignee || address;
+    // The chain compares the two addresses as written.
+    const offering = target !== address;
     try {
-      setActionLoading(`assign-${initiativeId}`);
+      setActionLoading(`${offering ? "offer" : "assign"}-${initiativeId}`);
       setActionError(null);
+      setActionNotice(null);
       await signAndBroadcast([{
         typeUrl: RepMsgTypeUrls.AssignInitiative,
         // initiative_id is uint64; pass BigInt so the override's
@@ -1245,10 +1341,16 @@ export default function InitiativeList() {
       }]);
       setAssignPickerFor(null);
       setAssignTarget("");
-      await fetchInitiatives(tab, projectFilter, sort);
+      if (offering) {
+        setActionNotice({ id: initiativeId, message: "Offer sent. They have 7 days to take it." });
+      }
+      await Promise.all([fetchInitiatives(tab, projectFilter, sort), fetchOffersToMe()]);
     } catch (err) {
-      console.error("Assign failed:", err);
-      setActionError({ id: initiativeId, message: txErrorMessage(err, "Failed to assign initiative") });
+      console.error(offering ? "Offer failed:" : "Assign failed:", err);
+      setActionError({
+        id: initiativeId,
+        message: txErrorMessage(err, offering ? "Failed to offer initiative" : "Failed to take initiative"),
+      });
     } finally {
       setActionLoading(null);
     }
@@ -1368,9 +1470,9 @@ export default function InitiativeList() {
   };
 
   // Retires an initiative for good. Authorization mirrors
-  // msg_server_close_initiative.go: project creator or Commons Operations
-  // Committee — the same standing as assigning someone else, so the button is
-  // gated by canAssignOthers below.
+  // msg_server_close_initiative.go: project creator, one of its admins or the
+  // Operations Committee — the same standing as offering the work to a
+  // member, so the button is gated by canOffer below.
   //
   // Since chain commit 50c6fb6 this no longer requires the initiative to be
   // unassigned: the project side has to be able to stop funding work it no
@@ -1604,6 +1706,7 @@ export default function InitiativeList() {
   const tabs: { key: Tab; label: string }[] = [
     { key: "all", label: "All" },
     { key: "available", label: "Available" },
+    { key: "offered", label: "Offered to me" },
     { key: "mine", label: "My assignments" },
     { key: "authored", label: "Authored by me" },
   ];
@@ -1613,11 +1716,16 @@ export default function InitiativeList() {
   const projectLabel = (id: string) => projectNameById.get(id) || `Project #${id}`;
   const filterProjectLabel = projectFilter ? projectLabel(projectFilter) : "";
 
-  // Assigning someone else needs project-creator or ops-committee standing.
-  // If the parent project wasn't in the loaded page we can't prove creator
-  // standing, so fall back to the committee check alone.
-  const canAssignOthers = (ini: Initiative) =>
-    !!address && (isMine(projectCreatorById.get(ini.project_id)) || isOpsCommitteeMember);
+  // Offering work to a member needs project-creator, project-admin or
+  // ops-committee standing. If the parent project wasn't in the loaded page we
+  // can't prove creator or admin standing, so fall back to the committee check
+  // alone.
+  const canOffer = (ini: Initiative) =>
+    !!address && (managesProject(ini.project_id) || isOpsFor(projectById.get(ini.project_id)?.council));
+
+  // The shared clock in milliseconds, for telling a live offer from a lapsed
+  // one (a lapsed offer is not cleaned up on state).
+  const nowMs = (clockSeconds || mountSeconds) * 1000;
 
   // The tab filters are a safety net over what fetchPage returned: they're
   // no-ops when the tab's own chain endpoint answered (its results already
@@ -1628,12 +1736,17 @@ export default function InitiativeList() {
   // still be assigned.
   const tabInitiatives = useMemo(() => {
     if (tab === "available") return initiatives.filter((i) => i.status === InitiativeStatus.OPEN);
+    if (tab === "offered") {
+      return address
+        ? initiatives.filter((i) => i.status === InitiativeStatus.OPEN && isMine(liveOffer(i, nowMs)))
+        : [];
+    }
     if (tab === "mine") return address ? initiatives.filter((i) => isMine(i.assignee)) : [];
     // `creator` is absent on initiatives written before the field existed, so
     // this narrows to nothing rather than mislabelling them as anyone's.
     if (tab === "authored") return address ? initiatives.filter((i) => isMine(i.creator)) : [];
     return initiatives;
-  }, [initiatives, tab, address, isMine]);
+  }, [initiatives, tab, address, isMine, nowMs]);
 
   const closedCount = useMemo(
     () => tabInitiatives.filter((i) => CLOSED_STATUSES.has(i.status)).length,
@@ -1705,6 +1818,7 @@ export default function InitiativeList() {
   // and currently hidden, so the empty state names whichever subset is empty.
   const emptyKind =
     tab === "available" ? "available "
+    : tab === "offered" ? "offered "
     : tab === "mine" ? "assigned "
     : tab === "authored" ? "authored "
     : closedCount > 0 && !showClosed ? "active "
@@ -1713,6 +1827,8 @@ export default function InitiativeList() {
     ? `No initiatives match "${searchQuery.trim()}"`
     : projectFilter
     ? `No ${emptyKind}initiatives in ${filterProjectLabel}`
+    : tab === "offered"
+    ? "No initiatives are offered to you right now"
     : emptyKind
     ? `No ${emptyKind}initiatives`
     : "No initiatives yet";
@@ -1889,7 +2005,7 @@ export default function InitiativeList() {
                   (project unreserved {formatSpark(sparkRewardRoom.unreserved)}, budget share{" "}
                   {formatSpark(sparkRewardRoom.share)}, tier cap {formatSpark(sparkRewardRoom.tierCap)}).
                   More {sparkDenom} raises the conviction the work needs. Through a session key the
-                  chain caps this lower; the project creator can reserve more later.
+                  chain caps this lower; the project creator or an admin can reserve more later.
                 </p>
                 {(() => {
                   const want = parseSparkToUspark(formSparkReward.trim());
@@ -1903,6 +2019,26 @@ export default function InitiativeList() {
                 })()}
               </div>
             )}
+
+            {/* Reserve the new initiative for one member. Nobody can be made
+                the assignee by someone else: the member takes the work
+                themself, and until the offer lapses nobody else can. */}
+            <div>
+              <label htmlFor="initiative-offer-to" className="mb-1.5 block text-xs text-zinc-400">
+                Offer to a member (optional)
+              </label>
+              <AddressInput
+                id="initiative-offer-to"
+                value={formOfferTo}
+                onChange={setFormOfferTo}
+                resolved={offerToResolved}
+              />
+              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+                Reserves the initiative for them for 7 days. Only they can take it during that
+                time, and it opens to everyone if they don&apos;t. They must be an active member
+                with enough reputation for the tier, or creating it will be rejected.
+              </p>
+            </div>
 
             {/* Acceptance criteria. Optional, and worth saying why they are
                 worth writing: they are fixed before any work starts, so they
@@ -2066,10 +2202,19 @@ export default function InitiativeList() {
               <button
                 type="button"
                 onClick={handleCreate}
-                disabled={submitting || !formTitle.trim() || !formProjectId}
+                disabled={
+                  submitting ||
+                  !formTitle.trim() ||
+                  !formProjectId ||
+                  (!!formOfferTo.trim() && !offerToResolved.address)
+                }
                 className="sd-btn sd-btn-primary"
               >
-                {submitting ? "Creating..." : "Create initiative"}
+                {submitting
+                  ? "Creating..."
+                  : formOfferTo.trim()
+                  ? "Create and offer"
+                  : "Create initiative"}
               </button>
               <button
                 type="button"
@@ -2086,6 +2231,37 @@ export default function InitiativeList() {
         </div>
       )}
 
+      <ActionBanner
+        message={listNotice}
+        tone="success"
+        onDismiss={() => setListNotice(null)}
+        className="mb-3"
+      />
+
+      {/* Work reserved for the connected member. An offer lapses on its own,
+          so it is worth saying before they go looking for it. */}
+      {address && offersToMe > 0 && tab !== "offered" && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/[0.07] px-4 py-3 text-sm">
+          <span className="text-zinc-300">
+            {offersToMe === 1
+              ? "An initiative is reserved for you."
+              : `${offersToMe} initiatives are reserved for you.`}{" "}
+            <span className="text-zinc-500">Each offer lasts 7 days.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              selectProject("");
+              setSearchQuery("");
+              setTab("offered");
+            }}
+            className="sd-btn sd-btn-secondary"
+          >
+            Show offers
+          </button>
+        </div>
+      )}
+
       {/* Search */}
       <div className="mb-3">
         <SearchField
@@ -2098,7 +2274,7 @@ export default function InitiativeList() {
 
       {/* Tabs + project filter */}
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="flex flex-1 gap-1 rounded-lg sd-hull-tile p-1">
+        <div className="flex flex-1 gap-1 overflow-x-auto rounded-lg sd-hull-tile p-1">
           {tabs.map((t) => (
             <button
               key={t.key}
@@ -2203,6 +2379,15 @@ export default function InitiativeList() {
             const yoursMicro = mineStakes.reduce((s, x) => s + BigInt(x.amount || "0"), BigInt(0));
             const poolMicro = info ? BigInt(info.poolTotal) : undefined;
             const hasStake = yoursMicro > BigInt(0);
+            const iniCouncil = projectById.get(ini.project_id)?.council;
+            const isOpsCommitteeMember = isOpsFor(iniCouncil);
+            const opsCommitteeName = projectReviewCommittee(iniCouncil) ?? "Operations Committee";
+            // The member this OPEN initiative is reserved for, "" when there
+            // is no offer or it has lapsed. Until it lapses only they can
+            // take the work (ErrInitiativeReserved for anyone else).
+            const reservedFor =
+              ini.status === InitiativeStatus.OPEN ? liveOffer(ini, nowMs) : "";
+            const offeredToMe = !!reservedFor && isMine(reservedFor);
             // Prefer the on-demand recompute once this card has been opened
             // and the node served it; otherwise the stored figure from the
             // list. The recompute outlives the card being collapsed so the
@@ -2247,13 +2432,15 @@ export default function InitiativeList() {
             // funder group's members and is not detected here.
             const extConv = live ? live.external : parseFloat(ini.external_conviction || "0");
             // IsSelfAssigned counts the initiative's AUTHOR as well as the
-            // project's creator (x/rep/keeper/helpers.go). Testing only the
-            // project creator understated the gate by half for an author who
-            // took on their own initiative under someone else's project.
+            // project's creator and its admins (x/rep/keeper/helpers.go).
+            // Testing only the project creator understated the gate by half
+            // for an author who took on their own initiative under someone
+            // else's project.
             const selfAssigned =
               !!ini.assignee &&
               (ini.assignee === ini.creator ||
-                projectCreatorById.get(ini.project_id) === ini.assignee);
+                projectCreatorById.get(ini.project_id) === ini.assignee ||
+                (projectById.get(ini.project_id)?.admins || []).includes(ini.assignee));
             const extRatio = selfAssigned
               ? convictionParams.selfAssignedExternalRatio
               : convictionParams.externalRatio;
@@ -2262,7 +2449,8 @@ export default function InitiativeList() {
             // Endorsement standing, mirroring msg_server_approve_initiative.go:
             // an active stake on the initiative or a seat on the Operations
             // Committee, minus the conflict-of-interest exclusion that bars the
-            // assignee and the parent project's creator from judging the work.
+            // assignee and the parent project's creator and admins from judging
+            // the work.
             // Ending the initiative is committee-only; a staker's button only
             // records the advisory endorsement.
             const inReview =
@@ -2270,7 +2458,7 @@ export default function InitiativeList() {
               ini.status === InitiativeStatus.IN_REVIEW;
             const isConflicted =
               !!address &&
-              (isMine(ini.assignee) || isMine(projectCreatorById.get(ini.project_id)));
+              (isMine(ini.assignee) || runsProject(ini.project_id));
             const canReview =
               inReview && !!address && !isConflicted && (hasStake || isOpsCommitteeMember);
             const youApproved = (ini.approvals ?? []).some((a) => isMine(a));
@@ -2308,9 +2496,9 @@ export default function InitiativeList() {
             // swap it into the reported total.
             // From the shared clock, so a maturing position climbs on its own
             // instead of freezing until something else re-renders the page.
-            // `|| Date.now()` covers the server/hydration snapshot, which is 0
-            // by design so the two renders agree on a value.
-            const nowSeconds = clockSeconds || Math.floor(Date.now() / 1000);
+            // `|| mountSeconds` covers the server/hydration snapshot, which is
+            // 0 by design so the two renders agree on a value.
+            const nowSeconds = clockSeconds || mountSeconds;
             const yoursConvNow = stakerConviction(mineStakes, reqConv, nowSeconds, convictionParams);
             const yoursConvAfter = stakerConviction(
               stakesAfterWithdrawal(mineStakes, amtMicro),
@@ -2437,6 +2625,18 @@ export default function InitiativeList() {
                       <>
                         <span className="text-zinc-700">·</span>
                         <span className="truncate">Assigned <AssigneeName address={ini.assignee} /></span>
+                      </>
+                    )}
+                    {reservedFor && (
+                      <>
+                        <span className="text-zinc-700">·</span>
+                        <span className="truncate" style={{ color: "var(--amber)" }}>
+                          {offeredToMe ? (
+                            "Reserved for you"
+                          ) : (
+                            <>Reserved for <AssigneeName address={reservedFor} /></>
+                          )}
+                        </span>
                       </>
                     )}
                     {/* The next scheduled transition, for the one status that
@@ -2770,6 +2970,9 @@ export default function InitiativeList() {
               {actionError?.id === ini.id && (
                 <p className="mx-4 mb-2 text-xs text-red-400">{actionError.message}</p>
               )}
+              {actionNotice?.id === ini.id && (
+                <p className="mx-4 mb-2 text-xs text-emerald-400">{actionNotice.message}</p>
+              )}
 
               {expanded === ini.id && (
                 <div className="border-t border-zinc-800 px-4 py-3 text-sm">
@@ -2940,6 +3143,7 @@ export default function InitiativeList() {
                   <InitiativeBountyPanel
                     initiative={ini}
                     projectCreator={projectCreatorById.get(ini.project_id)}
+                    projectAdmins={projectById.get(ini.project_id)?.admins}
                     onChanged={() => { void fetchInitiatives(tab, projectFilter, sort); }}
                   />
 
@@ -2948,7 +3152,7 @@ export default function InitiativeList() {
                       (chain v1.1.2). Paid with the DREAM reward. */}
                   <InitiativeSparkPanel
                     initiative={ini}
-                    project={projects.find((p) => p.id === ini.project_id)}
+                    project={projectById.get(ini.project_id)}
                     isOpsCommitteeMember={isOpsCommitteeMember}
                     onChanged={() => {
                       void fetchInitiatives(tab, projectFilter, sort);
@@ -2964,8 +3168,23 @@ export default function InitiativeList() {
                   <InitiativeReviewPanel
                     initiative={ini}
                     projectCreator={projectCreatorById.get(ini.project_id)}
+                    projectAdmins={projectById.get(ini.project_id)?.admins}
                     isOpsCommitteeMember={isOpsCommitteeMember}
                     onChanged={() => { void fetchInitiatives(tab, projectFilter, sort); }}
+                  />
+
+                  {/* Swarm threads about this initiative. The project's
+                      creator and admins, the initiative's creator and its
+                      assignee pin. */}
+                  <Discussions
+                    className="mt-4"
+                    subject={`rep/initiative/${ini.id}`}
+                    managers={[
+                      projectCreatorById.get(ini.project_id),
+                      ...(projectById.get(ini.project_id)?.admins ?? []),
+                      ini.creator,
+                      ini.assignee,
+                    ]}
                   />
 
                   {/* Disputes over the same deliverable, directly under the
@@ -2976,6 +3195,24 @@ export default function InitiativeList() {
                     onChanged={() => { void fetchInitiatives(tab, projectFilter, sort); }}
                   />
 
+                  {/* A live offer: who the work is reserved for and until
+                      when. Declining needs no message, the offer just lapses. */}
+                  {reservedFor && (
+                    <div
+                      className="mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed text-zinc-300"
+                      style={{ borderColor: "color-mix(in srgb, var(--amber) 35%, transparent)" }}
+                    >
+                      <span style={{ color: "var(--amber)" }}>
+                        Reserved for{" "}
+                        {offeredToMe ? "you" : <CopyableAddress address={reservedFor} resolveName />}{" "}
+                        until {formatTime(ini.offer_expires_at || "")}.
+                      </span>{" "}
+                      {offeredToMe
+                        ? "This work was offered to you. Take it before then, or let the offer lapse if you don't want it."
+                        : "Only they can take it until then. If they don't, it opens to everyone again."}
+                    </div>
+                  )}
+
                   {/* Actions */}
                   {(ini.status === InitiativeStatus.OPEN ||
                     (ini.status === InitiativeStatus.ASSIGNED && isMine(ini.assignee)) ||
@@ -2985,18 +3222,28 @@ export default function InitiativeList() {
                       <button
                         type="button"
                         onClick={() => handleAssign(ini.id)}
-                        disabled={actionLoading === `assign-${ini.id}` || !canCreate}
+                        disabled={
+                          actionLoading === `assign-${ini.id}` ||
+                          !canCreate ||
+                          (!!reservedFor && !offeredToMe)
+                        }
                         title={
                           isMember === false
-                            ? "Only existing members can self-assign initiatives"
+                            ? "Only existing members can take initiatives"
+                            : reservedFor && !offeredToMe
+                            ? `Reserved for another member until ${formatTime(ini.offer_expires_at || "")}. Only they can take it while the offer is live.`
                             : undefined
                         }
                         className="sd-btn sd-btn-primary"
                       >
-                        {actionLoading === `assign-${ini.id}` ? "Assigning..." : "Assign to me"}
+                        {actionLoading === `assign-${ini.id}`
+                          ? "Taking..."
+                          : offeredToMe
+                          ? "Take this work"
+                          : "Assign to me"}
                       </button>
                     )}
-                    {ini.status === InitiativeStatus.OPEN && canAssignOthers(ini) && assignPickerFor !== ini.id && (
+                    {ini.status === InitiativeStatus.OPEN && canOffer(ini) && assignPickerFor !== ini.id && (
                       <button
                         type="button"
                         onClick={() => {
@@ -3005,13 +3252,13 @@ export default function InitiativeList() {
                           setActionError(null);
                         }}
                         title={
-                          isMine(projectCreatorById.get(ini.project_id))
-                            ? "You created this project"
-                            : "Commons Operations Committee"
+                          managesProject(ini.project_id)
+                            ? "You run this project"
+                            : opsCommitteeName
                         }
                         className="sd-btn sd-btn-secondary"
                       >
-                        Assign to member...
+                        {reservedFor ? "Offer to another member..." : "Offer to member..."}
                       </button>
                     )}
                     {ini.status === InitiativeStatus.ASSIGNED &&
@@ -3055,27 +3302,27 @@ export default function InitiativeList() {
                         type="button"
                         onClick={() => handleRelease(ini.id)}
                         disabled={actionLoading === `release-${ini.id}`}
-                        title="Commons Operations Committee: free stalled work without retiring it"
+                        title={`${opsCommitteeName}: free stalled work without retiring it`}
                         className="rounded-lg border border-amber-700 px-3 py-1.5 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-900/20 disabled:opacity-50"
                       >
                         {actionLoading === `release-${ini.id}` ? "Releasing..." : "Release assignment"}
                       </button>
                     )}
                     {/* Close retires the item and returns its budget to the
-                        project. Project creator / ops committee only. Since
+                        project. Project creator, admins and ops committee only. Since
                         chain commit 50c6fb6 it no longer waits for the
                         initiative to be unassigned, so the project side can
                         stop funding work already in flight. A challenge blocks
                         it until that resolves. */}
-                    {CLOSABLE_STATUSES.has(ini.status) && canAssignOthers(ini) && (
+                    {CLOSABLE_STATUSES.has(ini.status) && canOffer(ini) && (
                       <button
                         type="button"
                         onClick={() => handleClose(ini.id)}
                         disabled={actionLoading === `close-${ini.id}`}
                         title={
-                          isMine(projectCreatorById.get(ini.project_id))
-                            ? "You created this project. The budget returns to it, net of review fees."
-                            : "Commons Operations Committee"
+                          managesProject(ini.project_id)
+                            ? "You run this project. The budget returns to it, net of review fees."
+                            : opsCommitteeName
                         }
                         className="rounded-lg border border-red-700 px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-900/20 disabled:opacity-50"
                       >
@@ -3280,7 +3527,7 @@ export default function InitiativeList() {
                     ).length;
                     return (
                     <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
-                      <label className="mb-1.5 block text-xs text-zinc-400">Assign to member</label>
+                      <label className="mb-1.5 block text-xs text-zinc-400">Offer to member</label>
                       {loadingMembers ? (
                         <div className="flex items-center gap-2 py-1 text-xs text-zinc-500">
                           <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-zinc-600 border-t-indigo-400" />
@@ -3295,9 +3542,10 @@ export default function InitiativeList() {
                           emptyMessage="No matching members"
                         />
                       )}
-                      {/* State the outcome up front. The chain checks this at
-                          assign time, and "insufficient reputation for tier"
-                          arrives as a raw dec-string error after signing. */}
+                      {/* State the outcome up front. The chain checks the
+                          member at offer time and again when they take the
+                          work, and "insufficient reputation for tier" arrives
+                          as a raw dec-string error after signing. */}
                       <p className="mt-2 text-xs text-zinc-500">
                         {!loadingMembers && candidates.length > 0 && eligible === 0 ? (
                           <span className="text-amber-400">
@@ -3305,24 +3553,29 @@ export default function InitiativeList() {
                             reputation this initiative&apos;s{" "}
                             {INITIATIVE_TIER_LABELS[ini.tier] || ini.tier} tier requires
                             {(ini.tags || []).length > 0 ? ` on ${ini.tags.join(", ")}` : ""}.
-                            Assigning to any of them will be rejected.
+                            Offering it to any of them will be rejected.
                           </span>
                         ) : (
                           <>
                             The member needs enough reputation for this initiative&apos;s{" "}
                             {INITIATIVE_TIER_LABELS[ini.tier] || ini.tier} tier and room under the
-                            active-initiative cap, or the chain will reject the assignment.
+                            active-initiative cap, or the chain will reject the offer.
                           </>
                         )}
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        This does not assign the work. It reserves the initiative for them for 7
+                        days, and they take it themselves.
+                        {reservedFor ? " Sending a new offer replaces the current one." : ""}
                       </p>
                       <div className="mt-2.5 flex gap-2">
                         <button
                           type="button"
                           onClick={() => handleAssign(ini.id, assignTarget)}
-                          disabled={!assignTarget || actionLoading === `assign-${ini.id}`}
+                          disabled={!assignTarget || actionLoading === `offer-${ini.id}`}
                           className="sd-btn sd-btn-primary"
                         >
-                          {actionLoading === `assign-${ini.id}` ? "Assigning..." : "Assign"}
+                          {actionLoading === `offer-${ini.id}` ? "Sending offer..." : "Send offer"}
                         </button>
                         <button
                           type="button"

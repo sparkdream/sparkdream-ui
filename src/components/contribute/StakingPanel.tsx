@@ -18,7 +18,6 @@ import type { RepStake } from "@/types/rep";
 import { STAKE_TARGET_LABELS, StakeTargetType } from "@/types/rep";
 import { stakeTargetTypeFromJSON } from "@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/stake";
 import SearchableSelect from "@/components/contribute/SearchableSelect";
-import BackingAuthorsSection from "@/components/contribute/BackingAuthorsSection";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
 import { formatMicroDream, microToInput, toMicro } from "@/lib/stakeAmount";
@@ -46,9 +45,9 @@ const REWARD_BEARING_TYPES = new Set<string>([
 
 // What the New stake form offers. Author bonds are left out: the chain only
 // attaches them at posting time and refuses them through MsgStake
-// (ErrAuthorBondViaMsg). Spark (FORUM_CONTENT) is left out too: it only adds
-// weight to a linked initiative and gives the author no rep, so it read as the
-// way to back a Swarm post when that is the post's own Back author control.
+// (ErrAuthorBondViaMsg). Spark (FORUM_CONTENT) is left out too: a spark is
+// backed from the spark itself (Stake, in its thread), where the reader sees
+// what they are staking on; this form has no spark picker.
 const FORM_TARGET_TYPES = [
   StakeTargetType.INITIATIVE,
   StakeTargetType.PROJECT,
@@ -150,14 +149,26 @@ export default function StakingPanel() {
     }
   }, [address, nextKey, loadingMore]);
 
+  // Deferred by a microtask: fetchStakes sets state as it starts, and an
+  // effect body must not do that synchronously
+  // (react-hooks/set-state-in-effect).
   useEffect(() => {
-    fetchStakes();
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) fetchStakes();
+    });
+    return () => {
+      live = false;
+    };
   }, [fetchStakes]);
 
-  // Auto-close the form once we learn the user isn't a member.
-  useEffect(() => {
+  // Auto-close the form once we learn the user isn't a member. Done at
+  // render time as isMember changes, not in an effect.
+  const [trackedIsMember, setTrackedIsMember] = useState(isMember);
+  if (isMember !== trackedIsMember) {
+    setTrackedIsMember(isMember);
     if (isMember === false) setShowForm(false);
-  }, [isMember]);
+  }
 
   // Fetch valid target options when target type changes or form opens
   useEffect(() => {
@@ -230,8 +241,12 @@ export default function StakingPanel() {
     if (ID_DROPDOWN_TYPES.has(targetType) || IDENTIFIER_DROPDOWN_TYPES.has(targetType)) {
       loadOptions();
     } else {
-      setTargetOptions([]);
-      setLoadingTargets(false);
+      // In a microtask, not synchronously in the effect body.
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setTargetOptions([]);
+        setLoadingTargets(false);
+      });
     }
 
     return () => { cancelled = true; };
@@ -576,8 +591,6 @@ export default function StakingPanel() {
         </div>
       )}
 
-      <BackingAuthorsSection />
-
       {stakes.length === 0 ? (
         <div className="rounded-xl sd-hull-tile p-12 text-center">
           <p className="text-zinc-400">No active stakes</p>
@@ -585,7 +598,7 @@ export default function StakingPanel() {
             Stake {dream} on initiatives, projects, members, or tags to earn rewards
           </p>
           <p className="mt-1 text-xs text-zinc-500">
-            To back the author of a Swarm spark, use Back author on the spark itself.
+            To back a Swarm spark, use Stake on the spark itself.
           </p>
         </div>
       ) : (

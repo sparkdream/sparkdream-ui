@@ -33,6 +33,7 @@ import ContentNotice from "@/components/content/ContentNotice";
 import { useScannedBody } from "@/hooks/useScannedBody";
 import { bodyForUpdate } from "@/lib/contentScan/body";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 export default function PostDetailPage() {
   const params = useParams();
@@ -75,9 +76,9 @@ export default function PostDetailPage() {
     }
   }, [id]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   // After a mutation, drop the cached post/replies/feed pages so the refetch
   // (and the feed on navigation back) reads the chain instead of the cache.
@@ -316,6 +317,16 @@ export default function PostDetailPage() {
             <span className="rounded bg-amber-900/30 px-2 py-0.5 text-xs text-amber-400">
               Pinned
             </span>
+          )}
+          {/* The creator's x/season profile names this dream as their bio. */}
+          {post.profile_bio && (
+            <Link
+              href={`/member/${post.creator}`}
+              title="This dream is its author's profile bio"
+              className="rounded bg-indigo-900/30 px-2 py-0.5 text-xs text-indigo-300 hover:text-indigo-200"
+            >
+              Profile bio
+            </Link>
           )}
           {isHidden && (
             <span className="rounded bg-red-900/30 px-2 py-0.5 text-xs text-red-400">

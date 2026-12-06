@@ -20,6 +20,7 @@ import AnonymousIdentityPanel from "@/components/permissions/AnonymousIdentityPa
 import SessionRequestCard, { parseSessionRequest } from "@/components/permissions/SessionRequestCard";
 import IdentitySection from "@/components/identity/IdentitySection";
 import AllowedGrantersPanel from "@/components/permissions/AllowedGrantersPanel";
+import { deferEffect } from "@/lib/deferEffect";
 
 type Side = "given" | "received";
 type Kind = "recurring" | "allowance" | "scheduled" | "session" | "signin";
@@ -125,7 +126,7 @@ function PermissionsPageInner() {
     }
   }, [signerAddress]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!ready) return;
     if (connected && signerAddress) {
       setLoading(true);
@@ -133,7 +134,7 @@ function PermissionsPageInner() {
     } else {
       setLoading(false);
     }
-  }, [ready, connected, signerAddress, fetchAll]);
+  }), [ready, connected, signerAddress, fetchAll]);
 
   const list = side === "given" ? given : received;
   const shown = useMemo(

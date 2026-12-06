@@ -17,6 +17,7 @@ import { Field, FormActions, FormShell, INPUT_CLASS, Preview } from "@/component
 import { requestId, type StorageQuote, type StorageRequest } from "@/types/storage";
 import { SessionNotice, useStorageSetup } from "./shared";
 import OperatorFunds from "./OperatorFunds";
+import { deferEffect } from "@/lib/deferEffect";
 
 /** Reads the new request's id from the tx's response, or null. */
 async function createdRequestId(hash: string): Promise<string | null> {
@@ -119,7 +120,7 @@ export default function RequestForm({
   const checkSeq = useRef(0);
 
   // Prepare the picked file whenever it or the target type changes.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setPrepared(null);
     setPrepareError(null);
     setExisting(null);
@@ -140,14 +141,14 @@ export default function RequestForm({
     return () => {
       live = false;
     };
-  }, [file, target]);
+  }), [file, target]);
 
   const type = prepared ? backendType(backend, prepared.contentType) : null;
   const tooLarge = !!prepared && !!type && prepared.bytes.length > Number(type.max_size);
   const notListed = !!prepared && !!backend && !type;
 
   // Once prepared: is this file already requested, and what does it cost?
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     // Whatever was read for another backend or file no longer applies.
     setExisting(null);
     setQuote(null);
@@ -163,7 +164,7 @@ export default function RequestForm({
     return () => {
       live = false;
     };
-  }, [prepared, backend, type, tooLarge]);
+  }), [prepared, backend, type, tooLarge]);
 
   // A link the member saves the prepared file from, to host it.
   const downloadUrl = useMemo(

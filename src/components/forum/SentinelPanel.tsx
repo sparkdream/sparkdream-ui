@@ -31,6 +31,8 @@ import { useTxAction } from "@/hooks/useTxAction";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 const SENTINEL_ROLE = RoleType.CONTENT_SENTINEL;
 
@@ -138,6 +140,9 @@ function accuracySeries(
 
 export default function SentinelPanel() {
   const { address, signAndBroadcast } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { isMine } = useMyAliases();
   const dream = useDreamDenom();
   const isMember = useIsRepMember(address);
@@ -230,9 +235,9 @@ export default function SentinelPanel() {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const handleBond = async () => {
     if (!address || !bondAmount.trim()) return;
@@ -344,7 +349,7 @@ export default function SentinelPanel() {
   // Split allHides into the two views: mine (sentinel self-correct) and
   // past-window (COC override queue). Empty hidden_at or unknown window
   // are treated as "past window" so the COC always has a path to act.
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = clockNow;
   const myHides = allHides.filter((r) => r.sentinel !== "" && isMine(r.sentinel));
   const pastWindowHides = allHides.filter((r) => {
     // Gov-authority hides (empty sentinel marker) are council-domain from the
@@ -806,7 +811,7 @@ export default function SentinelPanel() {
               <ul className="space-y-2">
                 {myHides.map((r) => {
                   const hiddenAt = Number(r.hidden_at);
-                  const now = Math.floor(Date.now() / 1000);
+                  const now = clockNow;
                   const elapsed = now - hiddenAt;
                   const inWindow = unhideWindow !== null && elapsed <= unhideWindow;
                   const remaining = unhideWindow !== null ? unhideWindow - elapsed : 0;

@@ -14,6 +14,7 @@ import ErrorState from "@/components/ErrorState";
 import { INPUT_CLASS } from "@/components/permissions/fields";
 import { requestId, type StorageRequest } from "@/types/storage";
 import { CARD, StatusBadge, shortHash } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const PAGE = "25";
 
@@ -58,9 +59,9 @@ export default function RequestList({
       if (seq.current === mySeq) setLoading(false);
     }
   }, [address]);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!address || !nextKey) return;

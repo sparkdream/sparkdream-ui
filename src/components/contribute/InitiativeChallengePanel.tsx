@@ -26,6 +26,7 @@ import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
 import { useMyAliases } from "@/hooks/useMyAliases";
 import AnonymousToggle from "@/components/AnonymousToggle";
 import { SHIELD_PHASE_LABELS, useAnonymousSubmit } from "@/hooks/useShieldIdentity";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   initiative: Initiative;
@@ -146,9 +147,9 @@ export default function InitiativeChallengePanel({ initiative, onChanged }: Prop
     setLoading(false);
   }, [id]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const refresh = async () => {
     await load();

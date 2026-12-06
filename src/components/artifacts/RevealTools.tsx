@@ -32,6 +32,7 @@ import {
   useArtifactTx,
   type MetadataForm,
 } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 // Reveals per transaction: each one carries metadata and a proof, so keep
 // the tx comfortably inside the block gas limit.
@@ -94,9 +95,9 @@ function BlindReveal({ cls, onChanged }: { cls: ArtifactClass; onChanged: () => 
     }
   }, [cls.id]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     scan();
-  }, [scan]);
+  }), [scan]);
 
   const adopt = (t: CommitTree) => {
     if (t.root !== commitment) return setError("That file's root doesn't match this class's commitment.");

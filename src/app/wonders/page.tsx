@@ -20,6 +20,7 @@ import CopyableAddress from "@/components/CopyableAddress";
 import MemberAvatar from "@/components/MemberAvatar";
 import { useLocalStorageBoolean } from "@/hooks/useLocalStorageBoolean";
 import { useSearchShortcut } from "@/hooks/useSearchShortcut";
+import { deferEffect } from "@/lib/deferEffect";
 import { CollectionStatus, CollectionType } from "@/types/collect";
 import type { Collection } from "@/types/collect";
 
@@ -43,6 +44,15 @@ export default function WondersPage() {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
 
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
+  // `?collection=<id>` opens a collection directly (links from a spark that
+  // is about it). Read once on mount; ids are uint64, so digits only.
+  useEffect(() => deferEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("collection");
+    if (id && /^\d+$/.test(id)) {
+      setSelectedCollectionId(id);
+      setView("detail");
+    }
+  }), []);
   const [listKey, setListKey] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState("");

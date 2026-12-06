@@ -28,6 +28,7 @@ import { arweaveGateway, loadVerifiedImage } from "@/lib/contentScan/media";
 import { clearDraft, copiesNamedInBody, loadDraft, saveDraft, type DraftCopy } from "@/lib/dreamDraft";
 import { invalidateStorage } from "@/lib/storageApi";
 import { copyArweaveUri, copyFetchTarget } from "@/lib/storageCopy";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface CreatePostFormProps {
   onCreated?: () => void;
@@ -114,7 +115,7 @@ export default function CreatePostForm({ onCreated, onCancel, fromCopy, onFromCo
   // The save that is still waiting for its delay, so that closing the form
   // or switching account writes it at once instead of dropping it.
   const pendingSave = useRef<(() => void) | null>(null);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address || draftRead === draftOwner) return;
     // Another account's draft was open: its last words go under its own key
     // before the form is handed to this one.
@@ -135,7 +136,7 @@ export default function CreatePostForm({ onCreated, onCancel, fromCopy, onFromCo
       setError(null);
     }
     setDraftRead(draftOwner);
-  }, [address, chain.chainId, draftOwner, draftRead]);
+  }), [address, chain.chainId, draftOwner, draftRead]);
 
   useEffect(() => {
     if (!address || draftRead !== draftOwner) return;
@@ -154,7 +155,7 @@ export default function CreatePostForm({ onCreated, onCancel, fromCopy, onFromCo
   // fetched and checked against its hash, a small version is uploaded for the
   // dream to show, and the image goes in linked to the copy.
   const [copyStart, setCopyStart] = useState<{ id: string; state: "working" | "done" | "error"; message?: string } | null>(null);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!fromCopy || !address || draftRead !== draftOwner || copyStart?.id === fromCopy) return;
     setCopyStart({ id: fromCopy, state: "working" });
     let live = true;
@@ -201,7 +202,7 @@ export default function CreatePostForm({ onCreated, onCancel, fromCopy, onFromCo
     };
     // Runs once per request id, after the kept draft has been read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromCopy, address, draftRead, draftOwner]);
+  }), [fromCopy, address, draftRead, draftOwner]);
 
   const discard = () => {
     pendingSave.current = null;

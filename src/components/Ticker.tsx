@@ -353,7 +353,8 @@ export default function Ticker() {
         listFutarchyMarkets({ limit: "100", reverse: true }),
         // 24h post counts: newest-first pages are enough — anything older
         // than the first out-of-window entry can't re-enter the window.
-        listPosts({ limit: "100", reverse: true }),
+        // Profile bios are not feed posts, so they stay out of the count.
+        listPosts({ limit: "100", reverse: true }, { excludeProfileBios: true }),
         listForumPosts({ limit: "100", reverse: true }),
         listDisputes({ limit: "50", reverse: true }),
         listContributions({ limit: "50", reverse: true }),

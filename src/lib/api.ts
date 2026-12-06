@@ -109,6 +109,9 @@ import type {
   RoleActivityResponse,
   JuryReviewsByJurorResponse,
   ProjectsByCreatorResponse,
+  ProjectsByAdminResponse,
+  InitiativesOfferedToResponse,
+  ContentRepResponse,
   ProjectsByCouncilResponse,
   GetStakeResponse,
   StakesByStakerResponse,
@@ -165,7 +168,8 @@ import type {
   GetGuildMembershipResponse,
   ListGuildInviteResponse,
   ListNominationsResponse,
-  ListNominationStakesResponse,
+  ListNominationSupportersResponse,
+  ProfileResponse,
   ListRetroRewardHistoryResponse,
 } from "@/types/season";
 import type {
@@ -194,7 +198,11 @@ import type {
   GetSentinelActivityResponse,
   MemberStandingResponse,
   ListHideRecordsResponse,
-  PostConvictionStakesResponse,
+  ForumPollResponse,
+  ForumPollsResponse,
+  ForumPollVotesResponse,
+  ForumPollVoteResponse,
+  DiscussionsResponse,
 } from "@/types/forum";
 import type {
   IbcChannelClientStateResponse,
@@ -322,7 +330,9 @@ export function archiveKey(path: string, qs: string | null): string {
     // sort_by is server-side ordering, like pagination a view concern: the
     // snapshot records one pre-merged file per endpoint, so sorted requests
     // resolve to it too (archive mode serves store order regardless of sort).
-    if (!k.startsWith("pagination.") && k !== "sort_by") stripped.append(k, v);
+    // exclude_profile_bios is a feed filter of the same kind; callers also
+    // drop Post.profile_bio themselves.
+    if (!k.startsWith("pagination.") && k !== "sort_by" && k !== "exclude_profile_bios") stripped.append(k, v);
   }
   stripped.sort();
   const remaining = stripped.toString();
@@ -435,14 +445,31 @@ async function fetchJson<T>(
   }
 }
 
+/** Options shared by the blog post list queries. */
+export interface PostListOptions {
+  /**
+   * Leave out posts a member's profile names as their bio (Post.profile_bio,
+   * chain v1.1.3). The chain filters after it cuts the page, so a page can
+   * come back short or empty while more follow: page on next_key, never on
+   * the page length. Older nodes ignore the parameter.
+   */
+  excludeProfileBios?: boolean;
+}
+
+function postListParams(pagination?: PaginationRequest, opts?: PostListOptions): URLSearchParams {
+  const params = paginationParams(pagination);
+  if (opts?.excludeProfileBios) params.set("exclude_profile_bios", "true");
+  return params;
+}
+
 // List all posts with pagination
-export async function listPosts(pagination?: PaginationRequest): Promise<ListPostResponse> {
+export async function listPosts(pagination?: PaginationRequest, opts?: PostListOptions): Promise<ListPostResponse> {
   return cachedFetch(
-    `posts|list|${pagination?.limit ?? ""}|${pagination?.reverse ? 1 : 0}|${pagination?.key ?? ""}`,
+    `posts|list|${pagination?.limit ?? ""}|${pagination?.reverse ? 1 : 0}|${pagination?.key ?? ""}|${opts?.excludeProfileBios ? "nobio" : ""}`,
     () =>
       get<ListPostResponse>(
         "/sparkdream/blog/v1/list_post",
-        paginationParams(pagination)
+        postListParams(pagination, opts)
       ),
     { ttl: 30_000, swr: true }
   );
@@ -568,14 +595,33 @@ export async function getUserReaction(
 // List posts by a specific creator
 export async function listPostsByCreator(
   creator: string,
-  pagination?: PaginationRequest
+  pagination?: PaginationRequest,
+  opts?: PostListOptions
 ): Promise<ListPostsByCreatorResponse> {
   return cachedFetch(
-    `postsByCreator|${creator}|${pagination?.limit ?? ""}|${pagination?.key ?? ""}`,
+    `postsByCreator|${creator}|${pagination?.limit ?? ""}|${pagination?.reverse ? 1 : 0}|${pagination?.key ?? ""}|${opts?.excludeProfileBios ? "nobio" : ""}`,
     () =>
       get<ListPostsByCreatorResponse>(
         `/sparkdream/blog/v1/list_posts_by_creator/${creator}`,
-        paginationParams(pagination)
+        postListParams(pagination, opts)
+      ),
+    { ttl: 30_000, swr: true }
+  );
+}
+
+// List posts carrying a tag. The key sits under "posts|list|" so
+// invalidatePostsLists() clears it.
+export async function listPostsByTag(
+  tag: string,
+  pagination?: PaginationRequest,
+  opts?: PostListOptions
+): Promise<ListPostsByCreatorResponse> {
+  return cachedFetch(
+    `posts|list|tag|${tag}|${pagination?.limit ?? ""}|${pagination?.reverse ? 1 : 0}|${pagination?.key ?? ""}|${opts?.excludeProfileBios ? "nobio" : ""}`,
+    () =>
+      get<ListPostsByCreatorResponse>(
+        `/sparkdream/blog/v1/list_posts_by_tag/${encodeURIComponent(tag)}`,
+        postListParams(pagination, opts)
       ),
     { ttl: 30_000, swr: true }
   );
@@ -1412,6 +1458,40 @@ export async function projectsByCreator(
   );
 }
 
+// Projects a member is an admin of (under every address they have used);
+// with invited=true, the projects they are invited to and have not accepted.
+export async function projectsByAdmin(
+  admin: string,
+  opts?: { invited?: boolean; pagination?: PaginationRequest; sortBy?: ProjectSortKey }
+): Promise<ProjectsByAdminResponse> {
+  const params = sortedPaginationParams(opts?.pagination, opts?.sortBy);
+  if (opts?.invited) params.set("invited", "true");
+  return get<ProjectsByAdminResponse>(`/sparkdream/rep/v1/projects_by_admin/${admin}`, params);
+}
+
+// OPEN initiatives reserved for a member by a live offer. A lapsed offer is
+// not listed.
+export async function initiativesOfferedTo(
+  member: string,
+  pagination?: PaginationRequest,
+  sortBy?: InitiativeSortKey
+): Promise<InitiativesOfferedToResponse> {
+  return get<InitiativesOfferedToResponse>(
+    `/sparkdream/rep/v1/initiatives_offered_to/${member}`,
+    sortedPaginationParams(pagination, sortBy)
+  );
+}
+
+// Reputation the conviction stakes on one content item earned its author
+// this season. targetType is the StakeTargetType number (4 blog post, 5 forum
+// post, 6 collection, 11 blog reply).
+export async function getContentRep(
+  targetType: number,
+  targetId: string
+): Promise<ContentRepResponse> {
+  return get<ContentRepResponse>(`/sparkdream/rep/v1/content_rep/${targetType}/${targetId}`);
+}
+
 export async function projectsByCouncil(
   council: string,
   pagination?: PaginationRequest,
@@ -1998,19 +2078,6 @@ export async function getForumParams(): Promise<ForumParamsResponse> {
   return get<ForumParamsResponse>("/sparkdream/forum/v1/params");
 }
 
-// List a staker's open post-conviction stakes. Chain query added in
-// sparkdreamjs 0.0.20; lets the staker find each stake's id + unlock time for
-// in-app release (formerly mirrored in localStorage, see PostConvictionControl).
-export async function listPostConvictionStakesByStaker(
-  staker: string,
-  pagination?: PaginationRequest
-): Promise<PostConvictionStakesResponse> {
-  return get<PostConvictionStakesResponse>(
-    `/sparkdream/forum/v1/post_conviction_stakes_by_staker/${staker}`,
-    paginationParams(pagination)
-  );
-}
-
 // List all HideRecord rows (one per currently-hidden post). Client filters by
 // sentinel address to surface the caller's own hides for self-correction
 // within params.sentinel_unhide_window.
@@ -2050,6 +2117,54 @@ export async function listForumPostsByCategory(
     `/sparkdream/forum/v1/posts/${categoryId}/${status}`,
     paginationParams(pagination)
   );
+}
+
+// ── Member polls (x-forum-spec §18) ──────────────────────────────────
+// The poll attached to a thread root, keyed by the root's post id. A thread
+// without one answers NotFound (the caller treats a rejection as "no poll").
+export async function getForumPoll(postId: string): Promise<ForumPollResponse> {
+  return get<ForumPollResponse>(`/sparkdream/forum/v1/poll/${postId}`);
+}
+
+// Polls of one status in post id order (reverse for newest first); no status
+// lists the open ones.
+export async function listForumPolls(
+  status?: string,
+  pagination?: PaginationRequest
+): Promise<ForumPollsResponse> {
+  const params = paginationParams(pagination);
+  if (status) params.set("status", status);
+  return get<ForumPollsResponse>("/sparkdream/forum/v1/polls", params);
+}
+
+// Open votes on a member poll; a secret poll has none.
+export async function getForumPollVotes(
+  postId: string,
+  pagination?: PaginationRequest
+): Promise<ForumPollVotesResponse> {
+  return get<ForumPollVotesResponse>(
+    `/sparkdream/forum/v1/poll_votes/${postId}`,
+    paginationParams(pagination)
+  );
+}
+
+// One member's open vote, resolved through their key migrations. NotFound
+// when they have not voted.
+export async function getForumPollVote(postId: string, voter: string): Promise<ForumPollVoteResponse> {
+  return get<ForumPollVoteResponse>(`/sparkdream/forum/v1/poll_vote/${postId}/${voter}`);
+}
+
+// ── Discussion subjects (x-forum-spec §19) ───────────────────────────
+// The live threads about a subject (a content reference such as
+// "rep/initiative/5"): the pins that count, then one page of every thread.
+// Empty while the subject is missing or withheld.
+export async function getDiscussions(
+  subject: string,
+  pagination?: PaginationRequest
+): Promise<DiscussionsResponse> {
+  const params = paginationParams(pagination);
+  params.set("subject", subject);
+  return get<DiscussionsResponse>("/sparkdream/forum/v1/discussions", params);
 }
 
 export async function getForumThread(
@@ -2293,6 +2408,13 @@ export async function getSeasonStats(season: string): Promise<SeasonStatsRespons
   return get<SeasonStatsResponse>(`/sparkdream/season/v1/season_stats/${season}`);
 }
 
+// A member's profile as a client should show it: the stored record, their
+// x/name primary name and trust level, and the profile pointers (bio post,
+// links collection, avatar token) that hold right now.
+export async function getProfile(address: string): Promise<ProfileResponse> {
+  return get<ProfileResponse>(`/sparkdream/season/v1/profile/${address}`);
+}
+
 export async function getMemberProfile(address: string): Promise<GetMemberProfileResponse> {
   return get<GetMemberProfileResponse>(`/sparkdream/season/v1/member_profile/${address}`);
 }
@@ -2385,12 +2507,12 @@ export async function listNominations(
   );
 }
 
-export async function listNominationStakes(
+export async function listNominationSupporters(
   nominationId: string,
   pagination?: PaginationRequest
-): Promise<ListNominationStakesResponse> {
-  return get<ListNominationStakesResponse>(
-    `/sparkdream/season/v1/nomination_stakes/${nominationId}`,
+): Promise<ListNominationSupportersResponse> {
+  return get<ListNominationSupportersResponse>(
+    `/sparkdream/season/v1/nomination_supporters/${nominationId}`,
     paginationParams(pagination)
   );
 }

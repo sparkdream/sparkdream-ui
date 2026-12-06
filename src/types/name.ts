@@ -16,7 +16,6 @@ export interface OwnerInfo {
   address: string;
   primary_name: string;
   last_active_time: string;
-  display_name: string;
   // Set by x/rep zeroing (chain v1.0.57): every name this address owns is
   // released and anyone can scavenge it right away. Never cleared.
   scavengeable?: boolean;

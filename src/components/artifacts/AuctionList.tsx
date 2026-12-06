@@ -10,6 +10,8 @@ import { isMissingEndpoint } from "@/lib/errors";
 import { formatSpark, timeRemaining } from "@/lib/utils";
 import type { Auction } from "@/types/artifact";
 import { classTitle, shownToken, tokenRef, tokenTitle } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 const PAGE = "30";
 
@@ -28,6 +30,9 @@ interface Label {
 /** Open English auctions, or the connected seller's. */
 export default function AuctionList({ mode, search, sort, onSelectToken }: Props) {
   const { address } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { config } = useChainConfig();
   const [auctions, setAuctions] = useState<Auction[]>([]);
   const [labels, setLabels] = useState<Record<string, Label>>({});
@@ -82,9 +87,9 @@ export default function AuctionList({ mode, search, sort, onSelectToken }: Props
     }
   }, [fetchPage, addLabels]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   const loadMore = async () => {
     if (!nextKey) return;
@@ -139,7 +144,7 @@ export default function AuctionList({ mode, search, sort, onSelectToken }: Props
           const k = tokenRef(a.class_id, a.token_id);
           const lab = labels[k];
           const hasBids = !!a.high_bidder;
-          const ended = Number(a.ends_at || 0) * 1000 <= Date.now();
+          const ended = clockNow > 0 && Number(a.ends_at || 0) <= clockNow;
           return (
             <button
               key={a.id}

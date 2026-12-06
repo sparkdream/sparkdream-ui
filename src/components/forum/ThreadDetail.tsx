@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import {
   getForumPost,
@@ -11,7 +11,6 @@ import {
   getBountyByThread,
   getForumBounty,
   listCategories,
-  listPostConvictionStakesByStaker,
   authorBondsByType,
   getForumParams,
 } from "@/lib/api";
@@ -26,14 +25,17 @@ import { ForumMsgTypeUrls, ModerationAuthority } from "@/lib/tx";
 import { timeAgo, formatSpark } from "@/lib/utils";
 import NameOrAddress from "@/components/NameOrAddress";
 import CreatePostForm from "@/components/forum/CreatePostForm";
-import PostConvictionControl from "@/components/forum/PostConvictionControl";
+import StakeOnTarget from "@/components/StakeOnTarget";
+import { StakeTargetType } from "@/types/rep";
 import EditForumPostForm, { editSecondsLeft, formatLeft } from "@/components/forum/EditForumPostForm";
 import FederateContentForm from "@/components/federation/FederateContentForm";
 import BountyPanel, { MAX_BOUNTY_WINNERS, provisionalShares } from "@/components/forum/BountyPanel";
 import AuthorBondPanel from "@/components/AuthorBondPanel";
 import type { Category } from "@/types/commons";
-import type { ForumPost, ForumParams, ThreadMetadata, Bounty, PostConvictionStake } from "@/types/forum";
-import { PostStatus, BountyStatus } from "@/types/forum";
+import ThreadPoll from "@/components/forum/ThreadPoll";
+import ThreadSubjects from "@/components/forum/ThreadSubjects";
+import type { ForumPost, ForumParams, ThreadMetadata, Bounty, ForumPoll } from "@/types/forum";
+import { PostStatus, BountyStatus, ForumPollStatus } from "@/types/forum";
 import { bodyFormat } from "@/lib/contentScan/bodyFormat";
 import ErrorState from "@/components/ErrorState";
 import ActionBanner from "@/components/ActionBanner";
@@ -105,7 +107,6 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   const [followCount, setFollowCount] = useState<string>("0");
   const [isFollowing, setIsFollowing] = useState(false);
   const [bounty, setBounty] = useState<Bounty | null>(null);
-  const [myStakes, setMyStakes] = useState<PostConvictionStake[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const { pending: actionLoading, error: actionError, clearError, run } = useTxAction();
@@ -144,6 +145,8 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   // Post id whose "federate to a peer" form is open, or null. Keyed rather
   // than boolean so the form belongs to a specific post.
   const [federatingPostId, setFederatingPostId] = useState<string | null>(null);
+  // The spark whose stake control is open (one at a time).
+  const [stakingPostId, setStakingPostId] = useState<string | null>(null);
   // Thread author's pin-dispute form, keyed by the pinned reply's post id.
   const [disputeFormId, setDisputeFormId] = useState<string | null>(null);
   const [disputeReason, setDisputeReason] = useState("");
@@ -155,6 +158,17 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   // the edit window and fee, and a minute clock so Edit disappears when the
   // window closes.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The thread's member poll, reported by ThreadPoll (null: none). The
+  // root's content and subjects are the question the votes answer, so the
+  // chain refuses an edit while the poll is open and once it has a vote.
+  const [poll, setPoll] = useState<ForumPoll | null>(null);
+  const pollLock = !poll
+    ? null
+    : poll.status === ForumPollStatus.OPEN
+      ? "Not while the poll is open. Cancel the poll first if nobody has voted."
+      : Number(poll.total_votes ?? "0") > 0
+        ? "The poll has votes, so the question is fixed."
+        : null;
   const [forumParams, setForumParams] = useState<ForumParams | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -221,14 +235,6 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
           .then((r) => setIsFollowing(r.is_following))
           .catch(() => setIsFollowing(false));
 
-        // The viewer's own open conviction stakes, fetched once and passed down
-        // to each post's control (filtered per-post below). Released stakes are
-        // dropped so only releasable/locked positions surface.
-        listPostConvictionStakesByStaker(address, { limit: "200" })
-          .then((r) => setMyStakes((r.stakes || []).filter((s) => !s.released)))
-          .catch(() => setMyStakes([]));
-      } else {
-        setMyStakes([]);
       }
     } catch (err) {
       setError(err);
@@ -237,8 +243,16 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
     }
   }, [threadId, address]);
 
+  // Deferred by a microtask: fetchData sets state as it starts, and an effect
+  // body must not do that synchronously (react-hooks/set-state-in-effect).
   useEffect(() => {
-    fetchData();
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) fetchData();
+    });
+    return () => {
+      live = false;
+    };
   }, [fetchData]);
 
   // Whether the viewer is a forum sentinel currently eligible to moderate.
@@ -281,11 +295,15 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
   // reflects the chain's CreatePost gate instead of offering a form the chain
   // would reject.
   const categoryId = rootPost?.category_id;
+  // Drop the category as the thread loses its category id, at render time:
+  // doing it in the effect would trip react-hooks/set-state-in-effect.
+  const [trackedCategoryId, setTrackedCategoryId] = useState(categoryId);
+  if (categoryId !== trackedCategoryId) {
+    setTrackedCategoryId(categoryId);
+    if (!categoryId) setCategory(null);
+  }
   useEffect(() => {
-    if (!categoryId) {
-      setCategory(null);
-      return;
-    }
+    if (!categoryId) return;
     let cancelled = false;
     listCategories({ limit: "200" })
       .then((res) => {
@@ -317,18 +335,6 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
     isOpsCommitteeMember ||
     isThreadAuthor ||
     (!adminOnlyWrite && (!membersOnlyWrite || isMember !== false));
-
-  // Group the viewer's open stakes by the post they back, so each control gets
-  // only its post's stakes without each one re-querying the chain.
-  const stakesByPost = useMemo(() => {
-    const map = new Map<string, PostConvictionStake[]>();
-    for (const s of myStakes) {
-      const list = map.get(s.post_id);
-      if (list) list.push(s);
-      else map.set(s.post_id, [s]);
-    }
-    return map;
-  }, [myStakes]);
 
   const handleVote = async (postId: string, direction: "up" | "down") => {
     if (!address) return;
@@ -903,6 +909,29 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
           </div>
         )}
 
+        {/* What the thread is about, and the author's editor for it. */}
+        {isRoot && !concealContent && !isEditing && (
+          <ThreadSubjects
+            className="mt-2"
+            postId={post.post_id}
+            subjects={post.subjects ?? []}
+            updatedAt={post.subjects_updated_at}
+            canEdit={isAuthor && isActive}
+            lockedReason={pollLock}
+            onChanged={fetchData}
+          />
+        )}
+
+        {/* Member poll attached to the thread; renders nothing without one. */}
+        {isRoot && (
+          <ThreadPoll
+            className="mt-3"
+            postId={post.post_id}
+            rootActive={isActive}
+            onPoll={setPoll}
+          />
+        )}
+
         {/* Post actions */}
         <div className="mt-3 flex items-center gap-2 border-t border-zinc-800 pt-3">
           {/* The chain rejects self-votes ("cannot vote on your own post"),
@@ -939,7 +968,7 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
           )}
           {/* The author edits text, content type and tags inside the chain's
               edit_max_window (MsgEditPost). */}
-          {isAuthor && isActive && editLeft !== null && editLeft > 0 && (
+          {isAuthor && isActive && editLeft !== null && editLeft > 0 && !(isRoot && pollLock) && (
             <button
               onClick={() => setEditingId(isEditing ? null : post.post_id)}
               title={`You can edit the text, content type or tags of your spark for ${formatLeft(editLeft)} more`}
@@ -948,16 +977,20 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
               {isEditing ? "Cancel edit" : `Edit · ${formatLeft(editLeft)} left`}
             </button>
           )}
-          {/* Back the author with a DREAM conviction stake (ESTABLISHED+, not
-              the author). The component self-hides when ineligible. */}
-          {isActive && (
-            <PostConvictionControl
-              postId={post.post_id}
-              author={post.author}
-              tags={post.tags ?? []}
-              stakes={stakesByPost.get(post.post_id) ?? []}
-              onChanged={fetchData}
-            />
+          {/* Stake on this spark (labelled "Stake", not "Back": the page already
+              has a Back button that returns to the list). It is the x/rep
+              content conviction stake, the same
+              stake as on a dream or a collection. It counts as conviction
+              and, from an Established or higher member, earns the author
+              reputation in the spark's tags. The chain refuses the author. */}
+          {isActive && !isAuthor && (
+            <button
+              onClick={() => setStakingPostId(stakingPostId === post.post_id ? null : post.post_id)}
+              title="Stake DREAM on this spark"
+              className="text-xs text-indigo-400 transition-colors hover:text-indigo-300"
+            >
+              {stakingPostId === post.post_id ? "Cancel" : "Stake"}
+            </button>
           )}
           {/* Promote an ephemeral post to permanent. */}
           {isActive && isEphemeral && (
@@ -1196,6 +1229,18 @@ export default function ThreadDetail({ threadId, onBack }: ThreadDetailProps) {
         {/* Bounty award form: optional reason, recorded on-chain with the
             award. The escrow is split equally among all assigned awards at
             payout, so only the reason is collected here. */}
+        {stakingPostId === post.post_id && isActive && (
+          <StakeOnTarget
+            compact
+            defaultOpen
+            onClose={() => setStakingPostId(null)}
+            className="mt-3"
+            targetType={StakeTargetType.FORUM_CONTENT}
+            targetId={post.post_id}
+            owner={post.author}
+          />
+        )}
+
         {federatingPostId === post.post_id && isRoot && (
           <div className="mt-3">
             <FederateContentForm

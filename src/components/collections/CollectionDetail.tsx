@@ -1,6 +1,7 @@
 "use client";
 
 import StakeOnTarget from "@/components/StakeOnTarget";
+import Discussions from "@/components/forum/Discussions";
 import { StakeTargetType } from "@/types/rep";
 import { isAnonymousAddress } from "@/lib/shield";
 import { useEffect, useRef, useState, useCallback } from "react";
@@ -52,6 +53,7 @@ import {
   FlagTargetType,
   MODERATION_REASONS,
   MODERATION_REASON_LABELS,
+  CollectionVisibility,
 } from "@/types/collect";
 import ErrorState from "@/components/ErrorState";
 import ActionBanner from "@/components/ActionBanner";
@@ -65,6 +67,7 @@ import OnChainReferencePanel from "@/components/collections/OnChainReferencePane
 import { containsDataURI, DATA_URI_FIELD_ERROR } from "@/lib/mediaLabels";
 import { describeTxError } from "@/lib/errors";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface CollectionDetailProps {
   collectionId: string;
@@ -299,9 +302,9 @@ export default function CollectionDetail({ collectionId, onBack }: CollectionDet
     }
   }, [collectionId]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   // The chain requires the reference object matching the selected type to be
   // present (ErrInvalidReference / "reference type/data mismatch" otherwise),
@@ -1089,6 +1092,16 @@ export default function CollectionDetail({ collectionId, onBack }: CollectionDet
 
         <ActionBanner message={actionError} onDismiss={clearError} className="mt-3" />
       </div>
+
+      {/* Swarm threads about this collection. Only a public, unencrypted,
+          active collection is a subject; its owner pins. */}
+      {isCollectionActive && collection.visibility === CollectionVisibility.PUBLIC && !collection.encrypted && (
+        <Discussions
+          className="mb-4"
+          subject={`collect/collection/${collection.id}`}
+          managers={[collection.owner]}
+        />
+      )}
 
       {/* Tabs */}
       <div className="mt-4 flex gap-1 border-b border-zinc-800">

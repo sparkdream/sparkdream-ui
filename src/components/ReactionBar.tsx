@@ -13,6 +13,7 @@ import { useIsRepMember } from "@/hooks/useIsRepMember";
 import { useTrustRank } from "@/hooks/useTrustRank";
 import { MsgTypeUrls } from "@/lib/tx";
 import { countToNum } from "@/lib/utils";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface ReactionBarProps {
   postId: string;
@@ -100,7 +101,7 @@ export default function ReactionBar({ postId, replyId = "0", minReplyTrustLevel 
   // when there isn't room below (key on small/mobile screens). The popover
   // renders hidden until measured to avoid a mis-positioned flash, and we close
   // on scroll/resize since a fixed element would otherwise drift from its anchor.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!pickerOpen) {
       setPickerPos(null);
       return;
@@ -129,7 +130,7 @@ export default function ReactionBar({ postId, replyId = "0", minReplyTrustLevel 
       window.removeEventListener("resize", close);
       window.removeEventListener("scroll", close, true);
     };
-  }, [pickerOpen]);
+  }), [pickerOpen]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -146,9 +147,9 @@ export default function ReactionBar({ postId, replyId = "0", minReplyTrustLevel 
     }
   }, [postId, replyId, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const handleReact = async (reactionType: string) => {
     if (!connected || loading) return;

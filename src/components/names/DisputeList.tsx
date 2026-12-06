@@ -9,6 +9,7 @@ import type { Dispute, NameParams } from "@/types/name";
 import { isMissingEndpoint } from "@/lib/errors";
 import ErrorState from "@/components/ErrorState";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 export default function DisputeList() {
   const dream = useDreamDenom();
@@ -50,9 +51,9 @@ export default function DisputeList() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   async function handleFileDispute(e: React.FormEvent) {
     e.preventDefault();

@@ -346,12 +346,6 @@ export const MODULES: Record<string, ModuleDef> = {
       { key: "maxPromotionsPerBlock", apiKey: "max_promotions_per_block", label: "Max Promotions Per Block", kind: "number" },
       { key: "maxMakePermanentPerDay", apiKey: "max_make_permanent_per_day", label: "Max Make Permanent Per Day", kind: "bigint" },
       { key: "authorRepSlash", apiKey: "author_rep_slash", label: "Author Rep Slash", kind: "dec", hint: "Reputation slashed from the author when their content is moderated" },
-      // Post conviction staking
-      { group: "Post Conviction", key: "minPostConvictionStake", apiKey: "min_post_conviction_stake", label: "Min Post Conviction Stake", kind: "dream", hint: "Floors out sybil dust stakes that farm the per-tag epoch cap" },
-      { group: "Post Conviction", key: "postConvictionLockSeconds", apiKey: "post_conviction_lock_seconds", label: "Post Conviction Lock (seconds)", kind: "bigint" },
-      { group: "Post Conviction", key: "postConvictionStreamRatePerBlock", apiKey: "post_conviction_stream_rate_per_block", label: "Post Conviction Stream Rate / Block", kind: "dec" },
-      { group: "Post Conviction", key: "maxForumRepPerTagPerEpoch", apiKey: "max_forum_rep_per_tag_per_epoch", label: "Max Forum Rep / Tag / Epoch", kind: "dec" },
-      { group: "Post Conviction", key: "postConvictionStakerSlashBps", apiKey: "post_conviction_staker_slash_bps", label: "Post Conviction Staker Slash (bps)", kind: "bigint", hint: "100 = 1%" },
       // Sentinel moderation rate caps + per-action slash (chain commit ca0508c).
       // 0 means "unset" → the chain uses the compile-time default shown in the hint.
       { group: "Sentinel Moderation", key: "maxHidesPerEpoch", apiKey: "max_hides_per_epoch", label: "Max Hides / Epoch", kind: "bigint", hint: "Sentinel hides per address per UTC day. 0 = default (50)" },
@@ -371,6 +365,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Accepted-Reply Curation", key: "curationReciprocalCooldownEpochs", apiKey: "curation_reciprocal_cooldown_epochs", label: "Curation Reciprocal Cooldown (epochs)", kind: "bigint", hint: "Epochs between rewarded curations by one sentinel on the same author's threads; 0 disables" },
       { group: "Accepted-Reply Curation", key: "maxRewardedCurationsPerEpoch", apiKey: "max_rewarded_curations_per_epoch", label: "Max Rewarded Curations / Epoch", kind: "number", hint: "Confirmed curations that earn DREAM per sentinel per epoch (default 5)" },
       { group: "Accepted-Reply Curation", key: "maxRewardedCurationsPerSeason", apiKey: "max_rewarded_curations_per_season", label: "Max Rewarded Curations / Season", kind: "number", hint: "Per sentinel per season (default 100); 0 = no season cap" },
+      { group: "Polls", key: "pollMinTrustLevel", apiKey: "poll_min_trust_level", label: "Poll Min Trust Level", kind: "number", hint: "Trust level (0-4) an active member needs to open a member poll" },
       // Media rules (chain docs/content-scanning.md §9): apply only to writes
       // the chain labels as media.
       { group: "Media", key: "mediaMinTrustLevel", apiKey: "media_min_trust_level", label: "Media Min Trust Level", kind: "number", hint: "Trust level (0-4) needed to post media without a bond" },
@@ -681,6 +676,7 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "XP", key: "xpForumMarkedHelpful", apiKey: "xp_forum_marked_helpful", label: "XP: Forum Marked Helpful", kind: "bigint" },
       { group: "XP", key: "xpInviteeFirstInitiative", apiKey: "xp_invitee_first_initiative", label: "XP: Invitee First Initiative", kind: "bigint" },
       { group: "XP", key: "xpInviteeEstablished", apiKey: "xp_invitee_established", label: "XP: Invitee ESTABLISHED", kind: "bigint" },
+      { group: "XP", key: "xpNomination", apiKey: "xp_nomination", label: "XP: Nomination", kind: "bigint", hint: "For a nomination that counts, at most Max Nominations / Member times per season" },
       { group: "XP", key: "maxVoteXpPerEpoch", apiKey: "max_vote_xp_per_epoch", label: "Max Vote XP / Epoch", kind: "number" },
       { group: "XP", key: "maxForumXpPerEpoch", apiKey: "max_forum_xp_per_epoch", label: "Max Forum XP / Epoch", kind: "bigint" },
       { group: "XP", key: "maxXpPerEpoch", apiKey: "max_xp_per_epoch", label: "Max Total XP / Epoch", kind: "bigint" },
@@ -704,14 +700,10 @@ export const MODULES: Record<string, ModuleDef> = {
       { group: "Guilds", key: "guildDescriptionMaxLength", apiKey: "guild_description_max_length", label: "Guild Description Max Length", kind: "number" },
       { group: "Guilds", key: "guildInviteTtlEpochs", apiKey: "guild_invite_ttl_epochs", label: "Guild Invite TTL (epochs)", kind: "bigint" },
 
-      // Display names & usernames
+      // Display names
       { group: "Names", key: "displayNameMinLength", apiKey: "display_name_min_length", label: "Display Name Min Length", kind: "number" },
       { group: "Names", key: "displayNameMaxLength", apiKey: "display_name_max_length", label: "Display Name Max Length", kind: "number" },
       { group: "Names", key: "displayNameChangeCooldownEpochs", apiKey: "display_name_change_cooldown_epochs", label: "Display Name Change Cooldown (epochs)", kind: "bigint" },
-      { group: "Names", key: "usernameMinLength", apiKey: "username_min_length", label: "Username Min Length", kind: "number" },
-      { group: "Names", key: "usernameMaxLength", apiKey: "username_max_length", label: "Username Max Length", kind: "number" },
-      { group: "Names", key: "usernameChangeCooldownEpochs", apiKey: "username_change_cooldown_epochs", label: "Username Change Cooldown (epochs)", kind: "bigint" },
-      { group: "Names", key: "usernameCostDream", apiKey: "username_cost_dream", label: "Username Cost", kind: "dream" },
       { group: "Names", key: "displayNameReportStakeDream", apiKey: "display_name_report_stake_dream", label: "Display Name Report Stake", kind: "dream" },
       { group: "Names", key: "displayNameAppealStakeDream", apiKey: "display_name_appeal_stake_dream", label: "Display Name Appeal Stake", kind: "dream" },
       { group: "Names", key: "displayNameAppealPeriodBlocks", apiKey: "display_name_appeal_period_blocks", label: "Display Name Appeal Period (blocks)", kind: "bigint" },
@@ -729,18 +721,15 @@ export const MODULES: Record<string, ModuleDef> = {
       // Nominations & retro rewards
       { group: "Nominations & Retro Rewards", key: "nominationWindowEpochs", apiKey: "nomination_window_epochs", label: "Nomination Window (epochs)", kind: "bigint" },
       { group: "Nominations & Retro Rewards", key: "maxNominationsPerMember", apiKey: "max_nominations_per_member", label: "Max Nominations / Member", kind: "bigint" },
-      { group: "Nominations & Retro Rewards", key: "nominationConvictionHalfLifeEpochs", apiKey: "nomination_conviction_half_life_epochs", label: "Nomination Conviction Half-Life (epochs)", kind: "bigint" },
       { group: "Nominations & Retro Rewards", key: "nominationRationaleMaxLength", apiKey: "nomination_rationale_max_length", label: "Nomination Rationale Max Length", kind: "number" },
       { group: "Nominations & Retro Rewards", key: "nominationMinTrustLevel", apiKey: "nomination_min_trust_level", label: "Nomination Min Trust Level", kind: "number" },
-      { group: "Nominations & Retro Rewards", key: "nominationStakeMinTrustLevel", apiKey: "nomination_stake_min_trust_level", label: "Nomination Stake Min Trust Level", kind: "number" },
-      { group: "Nominations & Retro Rewards", key: "nominationMinStake", apiKey: "nomination_min_stake", label: "Nomination Min Stake", kind: "dec" },
       { group: "Nominations & Retro Rewards", key: "retroRewardMaxRecipients", apiKey: "retro_reward_max_recipients", label: "Retro Reward Max Recipients", kind: "bigint" },
-      { group: "Nominations & Retro Rewards", key: "retroRewardMinConviction", apiKey: "retro_reward_min_conviction", label: "Retro Reward Min Conviction", kind: "dec" },
+      { group: "Nominations & Retro Rewards", key: "retroRewardMinSupporters", apiKey: "retro_reward_min_supporters", label: "Retro Reward Min Supporters", kind: "number", hint: "Counted supporters a nomination needs to be rewarded" },
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetRatio", apiKey: "retro_reward_budget_ratio", label: "Retro Reward Budget Ratio", kind: "dec" },
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetMin", apiKey: "retro_reward_budget_min", label: "Retro Reward Budget Min", kind: "dream" },
       { group: "Nominations & Retro Rewards", key: "retroRewardBudgetMax", apiKey: "retro_reward_budget_max", label: "Retro Reward Budget Max", kind: "dream" },
       { group: "Nominations & Retro Rewards", key: "retroRewardMaxRecipientShare", apiKey: "retro_reward_max_recipient_share", label: "Retro Reward Max Recipient Share", kind: "dec", hint: "Share of the season's retro budget one member may receive; 0 = no cap" },
-      { group: "Nominations & Retro Rewards", key: "retroRewardMinStakersForFullFloor", apiKey: "retro_reward_min_stakers_for_full_floor", label: "Retro Reward Min Stakers For Full Floor", kind: "number", hint: "Distinct external stakers needed to unlock the whole budget floor; fewer scales it down. 0 disables" },
+      { group: "Nominations & Retro Rewards", key: "retroRewardMinStakersForFullFloor", apiKey: "retro_reward_min_stakers_for_full_floor", label: "Retro Reward Min Supporters For Full Floor", kind: "number", hint: "Distinct outside supporters needed to unlock the whole budget floor; fewer scales it down. 0 disables" },
 
       // Retention
       { group: "Retention", key: "snapshotRetentionSeasons", apiKey: "snapshot_retention_seasons", label: "Snapshot Retention (seasons)", kind: "number" },
@@ -1137,6 +1126,10 @@ export const MODULES: Record<string, ModuleDef> = {
       // Chain v1.0.57. Governance only.
       { group: "Project Caps", key: "budgetReviewThreshold", apiKey: "budget_review_threshold", label: "Budget Review Threshold", kind: "dream", hint: "At or above this requested budget a project proposal opens a budget review (complex) interim instead of a project approval one" },
       { group: "Project Caps", key: "maxProposedProjectsPerCreator", apiKey: "max_proposed_projects_per_creator", label: "Max Proposed Projects / Creator", kind: "number", hint: "Budget-backed proposals one member (across aliases) may hold in PROPOSED at once" },
+      { group: "Project Caps", key: "projectCategories", apiKey: "project_categories", label: "Project Categories", kind: "string-list", hint: "One name per line, 1 to 32 names. A removed name stays on the projects that carry it but cannot be picked again." },
+      { group: "Content Reputation", key: "contentRepPerDreamPerEpoch", apiKey: "content_rep_per_dream_per_epoch", label: "Content Rep / Staked DREAM / Epoch", kind: "dec", hint: "Reputation one staked DREAM earns the content's author per epoch; 0 turns content reputation off" },
+      { group: "Content Reputation", key: "maxContentRepPerAuthorPerEpoch", apiKey: "max_content_rep_per_author_per_epoch", label: "Max Content Rep / Author / Epoch", kind: "dec", hint: "Across all content and tags; 0 = none credited" },
+      { group: "Content Reputation", key: "contentRepMinAuthorBond", apiKey: "content_rep_min_author_bond", label: "Content Rep Min Author Bond", kind: "dream", hint: "Author bond a dream or dream reply needs for its stakes to earn reputation" },
       { group: "Project Caps", key: "maxProjectRequestedBudget", apiKey: "max_project_requested_budget", label: "Max Project Requested Budget", kind: "dream" },
       { group: "Project Caps", key: "maxProjectRequestedSpark", apiKey: "max_project_requested_spark", label: "Max Project Requested", kind: "amount" },
       { group: "Project Caps", key: "proposedProjectExpiryBlocks", apiKey: "proposed_project_expiry_blocks", label: "Proposed Project Expiry (blocks)", kind: "bigint" },

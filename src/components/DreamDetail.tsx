@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import StakeOnTarget from "@/components/StakeOnTarget";
+import Discussions from "@/components/forum/Discussions";
 import { StakeTargetType } from "@/types/rep";
 import { isAnonymousAddress } from "@/lib/shield";
 import type { Post, Reply } from "@/types/blog";
@@ -22,6 +23,7 @@ import { useSessionPermits } from "@/hooks/useSessionPermits";
 import ReplyThread from "./ReplyThread";
 import ReplyForm from "./ReplyForm";
 import AuthorBondPanel from "./AuthorBondPanel";
+import Link from "next/link";
 import { useWallet } from "@/contexts/WalletContext";
 import FederateContentForm from "@/components/federation/FederateContentForm";
 import { useCanPin } from "@/hooks/useCanPin";
@@ -35,6 +37,7 @@ import RichBody from "@/components/content/RichBody";
 import { bodyFormat } from "@/lib/contentScan/bodyFormat";
 import { bodyForUpdate } from "@/lib/contentScan/body";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 export default function DreamDetail({
   postId,
@@ -101,9 +104,9 @@ export default function DreamDetail({
     }
   }, [postId]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   // After a mutation, drop the cached post/replies/feed pages so the refetch
   // (and the feed on navigation back) reads the chain instead of the cache.
@@ -354,6 +357,16 @@ export default function DreamDetail({
               Pinned
             </span>
           )}
+          {/* The creator's x/season profile names this dream as their bio. */}
+          {post.profile_bio && (
+            <Link
+              href={`/member/${post.creator}`}
+              title="This dream is its author's profile bio"
+              className="rounded bg-indigo-900/30 px-2 py-0.5 text-xs text-indigo-300 hover:text-indigo-200"
+            >
+              Profile bio
+            </Link>
+          )}
           {isHidden && (
             <span className="rounded bg-red-900/30 px-2 py-0.5 text-xs text-red-400">
               Hidden
@@ -468,6 +481,11 @@ export default function DreamDetail({
           />
         )}
       </article>
+
+      {/* Swarm threads about this dream; its author pins. */}
+      {!isDeleted && !isHidden && (
+        <Discussions className="mt-4" subject={`blog/post/${post.id}`} managers={[post.creator]} />
+      )}
 
       {!isDeleted && (
         <section className="mt-8">

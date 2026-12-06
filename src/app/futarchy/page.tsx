@@ -32,6 +32,7 @@ import WithdrawLiquidityPanel from "@/components/futarchy/WithdrawLiquidityPanel
 import CancelMarketProposalPanel from "@/components/futarchy/CancelMarketProposalPanel";
 import { useMyAliases } from "@/hooks/useMyAliases";
 import { useCouncilTradeBlock } from "@/hooks/useCouncilTradeBlock";
+import { deferEffect } from "@/lib/deferEffect";
 
 // Sidebar view selectors. Each maps to a different filter/projection over the
 // same underlying market list.
@@ -74,7 +75,7 @@ export default function FutarchyPage() {
   // the first client paint render identically; otherwise every wallet-gated
   // disabled / conditional throws a hydration warning.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  useEffect(() => deferEffect(() => setMounted(true)), []);
   const address = mounted ? rawAddress : null;
 
   // Sidebar / filter state
@@ -150,9 +151,9 @@ export default function FutarchyPage() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     void loadMarkets();
-  }, [loadMarkets, refreshKey]);
+  }), [loadMarkets, refreshKey]);
 
   useEffect(() => {
     getFutarchyParams()
@@ -196,7 +197,7 @@ export default function FutarchyPage() {
 
   // Pull share balances (f/{id}/yes, f/{id}/no) for the connected wallet so
   // we can render the "My positions" cards.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address) {
       setShareBalances([]);
       return;
@@ -213,7 +214,7 @@ export default function FutarchyPage() {
     return () => {
       cancelled = true;
     };
-  }, [address, refreshKey]);
+  }), [address, refreshKey]);
 
   // Blocks until the soonest pending settlement, as of the last height
   // sample. Zero or negative means a market is already past its end block and

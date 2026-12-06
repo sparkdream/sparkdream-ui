@@ -8,6 +8,7 @@ import { formatDream } from "@/lib/reveal-fmt";
 import CopyableAddress from "@/components/CopyableAddress";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import ErrorState from "@/components/ErrorState";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Balances {
   spark: string;
@@ -31,7 +32,7 @@ function useGroupTreasuries(addresses: string[], sparkDenom: string) {
   // array with the same contents on every render.
   const key = addresses.join(",");
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (addresses.length === 0) {
       setBalances(new Map());
       setLoading(false);
@@ -65,7 +66,7 @@ function useGroupTreasuries(addresses: string[], sparkDenom: string) {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, sparkDenom, tick]);
+  }), [key, sparkDenom, tick]);
 
   return { balances, loading, error, refresh };
 }

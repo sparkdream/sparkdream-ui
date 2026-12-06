@@ -25,6 +25,7 @@ import { OPERATOR_STATUS_LABELS, type Operator, type ServiceTypeConfig } from "@
 import { MemberStatus } from "@/types/rep";
 import type { Group } from "@/types/commons";
 import type { ApprovedOperator } from "@/types/storage";
+import { deferEffect } from "@/lib/deferEffect";
 
 // The committee that answers for the storage operators: it approves them for
 // a backend, is paid their copy fees, voids a bad copy and resolves reports
@@ -140,15 +141,15 @@ export default function StorageOperatorPanel({ onChanged }: { onChanged?: () => 
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   // A group executes only the messages on its list. A controller answers a
   // report with MsgResolveReport (without it every report against the
   // operator would only time out) and approves the operator for a backend
   // with MsgApproveOperator.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setCanResolve(null);
     setCanApprove(null);
     if (!controller) return;
@@ -167,7 +168,7 @@ export default function StorageOperatorPanel({ onChanged }: { onChanged?: () => 
     return () => {
       stale = true;
     };
-  }, [controller]);
+  }), [controller]);
 
   const published = useMemo(() => (operator ? parseArchiverMetadata(operator.metadata) : null), [operator]);
   const groupName = (addr: string) => groups.find((g) => g.policy_address === addr)?.index;

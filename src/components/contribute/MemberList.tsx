@@ -11,6 +11,7 @@ import { TRUST_LEVEL_LABELS, MEMBER_STATUS_LABELS, MemberStatus, TrustLevel } fr
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 function trustLevelBadge(level: string) {
   const colors: Record<string, string> = {
@@ -109,9 +110,9 @@ export default function MemberList() {
     }
   }, [nextKey, loadingMore, filterLevel]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchMembers();
-  }, [fetchMembers]);
+  }), [fetchMembers]);
 
   const filtered = members;
 

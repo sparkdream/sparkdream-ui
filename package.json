@@ -21,7 +21,7 @@
     "@cosmjs/proto-signing": "^0.39.0",
     "@cosmjs/stargate": "^0.39.0",
     "@cosmjs/tendermint-rpc": "^0.39.0",
-    "@sparkdreamnft/sparkdreamjs": "^0.0.58",
+    "@sparkdreamnft/sparkdreamjs": "^0.0.59",
     "hast-util-from-html": "^2.1.0",
     "next": "16.4.6",
     "react": "19.2.4",

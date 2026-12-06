@@ -33,6 +33,7 @@ import type {
   MsgSetReceivePolicy,
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
 import { ArtifactMedia, AttributeList, burnAuth, classTitle, tokenRef, txFailure } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const POLICY_HELP: Record<string, string> = {
   [ReceivePolicy.OPEN]: "Every incoming token lands in your wallet right away.",
@@ -110,9 +111,9 @@ export default function InboxPanel({ onSelectClass, onSelectToken }: Props) {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   if (!address) return null;
   if (loading) {

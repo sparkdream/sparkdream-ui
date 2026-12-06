@@ -37,6 +37,7 @@ import { useTxAction } from "@/hooks/useTxAction";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   onViewCollection?: (collectionId: string) => void;
@@ -209,13 +210,13 @@ export default function CollectionSentinelPanel({ onViewCollection }: Props) {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchModeration();
-  }, [fetchModeration]);
+  }), [fetchModeration]);
 
   const handleBond = async () => {
     if (!address || !bondAmount.trim()) return;

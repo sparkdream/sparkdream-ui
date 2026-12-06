@@ -14,6 +14,7 @@ import {
   type ModuleDef,
 } from "@/lib/paramMeta";
 import { withDreamDenom } from "@/hooks/useDreamDenom";
+import { deferEffect } from "@/lib/deferEffect";
 
 
 // ── Component ───────────────────────────────────────────────────────
@@ -33,7 +34,7 @@ export default function ParamChangeForm({ onMessage }: ParamChangeFormProps) {
   const moduleDef = selectedModule ? MODULES[selectedModule] : null;
 
   // Fetch current params when module changes
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!moduleDef) {
       setCurrentParams(null);
       setEditedValues({});
@@ -63,7 +64,7 @@ export default function ParamChangeForm({ onMessage }: ParamChangeFormProps) {
       })
       .finally(() => setLoading(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedModule]);
+  }), [selectedModule]);
 
   // Encode the message whenever edited values change
   useEffect(() => {

@@ -49,14 +49,12 @@ export interface Title {
 export interface MemberProfile {
   address: string;
   display_name: string;
-  username: string;
   display_title: string;
   season_xp: string;
   season_level: string;
   lifetime_xp: string;
   guild_id: string;
   last_display_name_change_epoch: string;
-  last_username_change_epoch: string;
   challenges_won: string;
   jury_duties_completed: string;
   votes_cast: string;
@@ -66,6 +64,35 @@ export interface MemberProfile {
   unlocked_titles: string[];
   achievements: string[];
   archived_titles: string[];
+  // Profile pointers as the member set them (chain v1.1.3). Show the
+  // resolved fields of ProfileResponse, never these.
+  bio_post_id?: string;
+  has_links_collection?: boolean;
+  links_collection_id?: string;
+  avatar_class_id?: string;
+  avatar_token_id?: string;
+}
+
+/**
+ * season/v1/profile/{address}: a member's profile as a client should show
+ * it. The pointer fields here are the ones that hold at the time of the
+ * query (live content the member still owns); the LCD omits zero values.
+ */
+export interface ProfileResponse {
+  profile: MemberProfile;
+  /** x/name primary name, "" when none. */
+  primary_name?: string;
+  active_member?: boolean;
+  trust_level?: number;
+  /** x/blog post shown as the bio; absent/"0" = none. */
+  bio_post_id?: string;
+  /** Collection ids start at 0, so this flag says whether one is set. */
+  has_links_collection?: boolean;
+  links_collection_id?: string;
+  /** x/artifact single-token class and token shown as the avatar; class
+   * absent/"0" = none. */
+  avatar_class_id?: string;
+  avatar_token_id?: string;
 }
 
 export interface CurrentSeasonResponse {
@@ -153,10 +180,6 @@ export interface SeasonParams {
   display_name_min_length: number;
   display_name_max_length: number;
   display_name_change_cooldown_epochs: string;
-  username_min_length: number;
-  username_max_length: number;
-  username_change_cooldown_epochs: string;
-  username_cost_dream: string;
   [k: string]: unknown;
 }
 
@@ -221,24 +244,36 @@ export interface ListGuildInviteResponse {
   pagination?: { next_key?: string | null; total?: string };
 }
 
+// One member, one voice (chain x/season v3): a nomination is opened by one
+// member and supported by others, nothing is staked. The nominations with the
+// most counted supporters share the retro budget, paid to the content's author.
 export interface Nomination {
   id: string;
+  /** The member who opened the nomination. */
   nominator: string;
   content_ref: string;
   rationale: string;
   created_at_block: string;
   season: string;
-  total_staked: string;
-  conviction: string;
   reward_amount: string;
   rewarded: boolean;
+  /** The content's author, who is paid. Empty on records from before v3. */
+  author?: string;
+  /** Supporters that count toward the payout (omitted by the LCD when 0). */
+  supporter_count?: string;
+  /** Every supporter, counted or not (omitted by the LCD when 0). */
+  total_supporters?: string;
+  payee?: string;
 }
 
-export interface NominationStake {
+export interface NominationSupport {
   nomination_id: string;
-  staker: string;
-  amount: string;
-  staked_at_block: string;
+  supporter: string;
+  author: string;
+  season: string;
+  created_at_block: string;
+  /** The author's own support, which never counts. */
+  self?: boolean;
 }
 
 export interface RetroRewardRecord {
@@ -246,9 +281,10 @@ export interface RetroRewardRecord {
   nomination_id: string;
   recipient: string;
   content_ref: string;
-  conviction: string;
   reward_amount: string;
   distributed_at_block: string;
+  /** Counted supporters at payout (omitted by the LCD when 0). */
+  supporter_count?: string;
 }
 
 export interface ListNominationsResponse {
@@ -260,8 +296,15 @@ export interface GetNominationResponse {
   nomination: Nomination;
 }
 
-export interface ListNominationStakesResponse {
-  stakes: NominationStake[];
+/** One supporter as the supporters query reports it. */
+export interface NominationSupporter {
+  support: NominationSupport;
+  /** False for the content's author and for support two members trade. */
+  counted?: boolean;
+}
+
+export interface ListNominationSupportersResponse {
+  supporters: NominationSupporter[];
   pagination?: { next_key?: string | null; total?: string };
 }
 

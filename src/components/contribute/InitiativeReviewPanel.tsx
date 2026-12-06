@@ -33,11 +33,14 @@ import {
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
 import { useMyAliases } from "@/hooks/useMyAliases";
+import { deferEffect } from "@/lib/deferEffect";
 
 interface Props {
   initiative: Initiative;
   /** The parent project's creator, for the conflict-of-interest exclusion. */
   projectCreator?: string;
+  /** The parent project's admins: insiders, excluded like the creator. */
+  projectAdmins?: string[];
   isOpsCommitteeMember: boolean;
   /** Re-reads the initiative list after a verdict changes its status. */
   onChanged: () => void;
@@ -75,6 +78,7 @@ function errorMessage(err: unknown, fallback: string): string {
 export default function InitiativeReviewPanel({
   initiative,
   projectCreator,
+  projectAdmins,
   isOpsCommitteeMember,
   onChanged,
 }: Props) {
@@ -133,11 +137,11 @@ export default function InitiativeReviewPanel({
     setLoading(false);
   }, [id]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!address) {
       setReviewerBondStatus(null);
       return;
@@ -153,7 +157,7 @@ export default function InitiativeReviewPanel({
     return () => {
       cancelled = true;
     };
-  }, [address]);
+  }), [address]);
 
   const refresh = async () => {
     await load();
@@ -199,7 +203,9 @@ export default function InitiativeReviewPanel({
   // invitation-neighbourhood exclusions are enforced chain-side only: both need
   // reads this card does not do, and both surface as a broadcast error.
   const isConflicted =
-    isMine(initiative.assignee) || isMine(projectCreator);
+    isMine(initiative.assignee) ||
+    isMine(projectCreator) ||
+    (projectAdmins || []).some((a) => isMine(a));
 
   const alreadyReviewed = (rounds.find((r) => r.round === currentRound)?.reviews ?? []).some(
     (r) => isMine(r.reviewer),
@@ -688,7 +694,7 @@ export default function InitiativeReviewPanel({
           {alreadyReviewed
             ? "Your verdict on this round is filed."
             : isConflicted
-              ? "You commissioned or did this work, so you cannot review it."
+              ? "You help run this project or did this work, so you cannot review it."
               : reviewerBondStatus === null
                 ? "Filing a verdict needs a bonded reviewer role."
                 : `Your reviewer bond is ${reviewerBondStatus.replace("BONDED_ROLE_STATUS_", "").toLowerCase()}, so it is not backing new verdicts.`}

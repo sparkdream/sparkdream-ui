@@ -14,6 +14,7 @@ import {
 import { useWallet } from "@/contexts/WalletContext";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
+import { deferEffect } from "@/lib/deferEffect";
 
 function typeBadge(type: string) {
   const colors: Record<string, string> = {
@@ -162,9 +163,9 @@ export default function CollectionList({ mode, onSelect, filterType = "all", tag
     }
   }, [nextKey, loadingMore, mode, address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchCollections();
-  }, [fetchCollections]);
+  }), [fetchCollections]);
 
   let filtered = filterType === "all"
     ? collections

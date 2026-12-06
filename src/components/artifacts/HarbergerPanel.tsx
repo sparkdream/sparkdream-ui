@@ -13,6 +13,7 @@ import type { ArtifactClass, ArtifactParams, HarbergerQuoteResponse, TokenView }
 import type { SessionParams } from "@/types/session";
 import type { MsgForceBuy, MsgSetHarbergerPrice } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
 import { FieldLabel, Note, bpsToPercent, fieldCls, formatSeconds, nowUnix, parsePositiveAmount, useArtifactTx } from "./shared";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 // expires_at sits this far before the session caps, so block-time drift
 // can't push the grant past them.
@@ -37,6 +38,9 @@ export default function HarbergerPanel({
   onChanged: () => void;
 }) {
   const { address, sessionActive } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { config } = useChainConfig();
   const t = view.token;
   const [quote, setQuote] = useState<HarbergerQuoteResponse | null>(null);
@@ -79,7 +83,7 @@ export default function HarbergerPanel({
   // difference up front, to the community pool (ART-101).
   const paidThrough = Number(state?.next_due || "0");
   const paidAt = BigInt(state?.paid_price || state?.price || "0");
-  const raiseCharged = !!newPrice && paidThrough * 1000 > Date.now() && BigInt(newPrice) > paidAt;
+  const raiseCharged = !!newPrice && paidThrough > clockNow && BigInt(newPrice) > paidAt;
 
   // The longest grant session allows, from now.
   const grantWindow = () => {

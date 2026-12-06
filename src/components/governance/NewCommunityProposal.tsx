@@ -1,12 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+import NameOrAddress from "@/components/NameOrAddress";
+import { loadRepMember } from "@/lib/repMember";
 import type { Category, Group, Member } from "@/types/commons";
 import { BallotMode, BallotModeNumber, groupBallotMode } from "@/types/commons";
 import { CollectMsgTypeUrls, CommonsMsgTypeUrls, ForumMsgTypeUrls, RepIdentityMsgTypeUrls, RepMsgTypeUrls } from "@/lib/tx";
 import { getRepInitiative, getCouncilMembers, getGrantsByGranter, getPolicyPermissions, getSessionParams, listCategories, listCurationReviews, listGroups, listRepMemberMigrations, listRepProjects } from "@/lib/api";
 import type { Initiative, MemberMigration, RepProject } from "@/types/rep";
-import { INITIATIVE_STATUS_LABELS, InitiativeStatus, MIGRATION_PATH_LABELS, MigrationPath, MigrationStatus, ProjectStatus } from "@/types/rep";
+import { INITIATIVE_STATUS_LABELS, InitiativeStatus, MIGRATION_PATH_LABELS, MigrationPath, MigrationStatus, ProjectStatus, MemberStatus, MAX_PROJECT_ADMINS } from "@/types/rep";
 import type { CurationReview } from "@/types/collect";
 import { formatPeriod, int, isLive } from "@/lib/grants";
 import type { Grant } from "@/types/session";
@@ -30,6 +32,7 @@ import StorageProposalFields, {
   type StorageProposalKind,
 } from "./StorageProposalFields";
 import { packStorageCouncilMsg } from "@/lib/storageCouncilMsgs";
+import { deferEffect } from "@/lib/deferEffect";
 
 export type ProposalType =
   | "general"
@@ -46,6 +49,7 @@ export type ProposalType =
   | "cancel-migration"
   | "complete-project"
   | "approve-project"
+  | "set-project-admins"
   | "resolve-curation"
   | "sponsor-initiative"
   | StorageProposalKind;
@@ -64,6 +68,7 @@ const PROPOSAL_TYPES: { value: ProposalType; label: string; description: string 
   { value: "force-migration", label: "Move memberships", description: "Move one or more members who lost their key, with no recovery code, to new addresses" },
   { value: "cancel-migration", label: "Cancel a membership move", description: "Stop a pending key change or committee move" },
   { value: "approve-project", label: "Approve project budget", description: "Activate a proposed project with its DREAM budget and SPARK from this body's treasury" },
+  { value: "set-project-admins", label: "Name project admins", description: "Invite admins to run an active project whose creator is no longer an active member" },
   { value: "complete-project", label: "Complete project", description: "Record an active project as completed and settle its stakes" },
   { value: "resolve-curation", label: "Resolve curation challenge", description: "Decide a challenge against a curator's collection review" },
   { value: "sponsor-initiative", label: "Sponsor initiative", description: "Escrow treasury SPARK for an initiative's assignee, paid if the work completes" },
@@ -95,6 +100,9 @@ const REQUIRED_MESSAGES: Record<ProposalType, string[]> = {
   "complete-project": [RepMsgTypeUrls.CompleteProject],
   // The three councils and their Operations Committees hold this.
   "approve-project": [RepMsgTypeUrls.ApproveProjectBudget],
+  // Recovery path of MsgSetProjectAdmins: the project's council or its
+  // Operations Committee, only while the creator is not an active member.
+  "set-project-admins": [RepMsgTypeUrls.SetProjectAdmins],
   "resolve-curation": [CollectMsgTypeUrls.ResolveCurationChallenge],
   // Councils and committees hold this (chain v1.1.2 SPARK pay).
   "sponsor-initiative": [RepMsgTypeUrls.SponsorInitiative],
@@ -188,12 +196,12 @@ export default function NewCommunityProposal({
   // Auto-flip to "managed" once we learn this group is an electoral authority,
   // but only the first time — don't fight a user who clicked back to "self".
   const [defaultedToManaged, setDefaultedToManaged] = useState(false);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (electoralFor && !defaultedToManaged) {
       setMemberTarget("managed");
       setDefaultedToManaged(true);
     }
-  }, [electoralFor, defaultedToManaged]);
+  }), [electoralFor, defaultedToManaged]);
   const targetPolicyAddress = memberTarget === "managed" && electoralFor
     ? electoralFor.policy_address
     : group.policy_address;
@@ -224,9 +232,9 @@ export default function NewCommunityProposal({
   }, [memberTarget, electoralFor]);
   // Reset the selection when the user flips the target so we never submit
   // a stale address that belongs to the other group.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setRemoveAddress("");
-  }, [memberTarget]);
+  }), [memberTarget]);
   const displayedMembers =
     memberTarget === "managed" && electoralFor ? targetMembers : members;
 
@@ -351,7 +359,7 @@ export default function NewCommunityProposal({
   const [activeProjects, setActiveProjects] = useState<RepProject[]>([]);
   const [completeProjectId, setCompleteProjectId] = useState("");
   useEffect(() => {
-    if (type !== "complete-project") return;
+    if (type !== "complete-project" && type !== "set-project-admins") return;
     let cancelled = false;
     listRepProjects({ limit: "200" })
       .then((res) => {
@@ -363,6 +371,48 @@ export default function NewCommunityProposal({
       .catch(() => { /* leave the list empty */ });
     return () => { cancelled = true; };
   }, [type]);
+
+  // Recovery of an abandoned project (x/rep MsgSetProjectAdmins, chain
+  // v1.1.3): when the creator of an ACTIVE project is no longer an active
+  // member, the project's council or that council's Operations Committee may
+  // name its admins by proposal. The members named are invited and accept
+  // like any other. The chain refuses it while the creator is active.
+  const recoverableProjects = useMemo(
+    () => activeProjects.filter((p) => projectApproverGroups(p.council).includes(group.index)),
+    [activeProjects, group.index],
+  );
+  const [adminsPick, setAdminsProjectId] = useState("");
+  const adminsProject = recoverableProjects.find((p) => p.id === adminsPick) ?? recoverableProjects[0];
+  const [adminsText, setAdminsText] = useState("");
+  const adminsList = useMemo(
+    () => adminsText.split(/[\s,]+/).map((a) => a.trim()).filter(Boolean),
+    [adminsText],
+  );
+  // null: not known yet. Read per picked project, from the shared member cache.
+  const [adminsCreatorActive, setAdminsCreatorActive] = useState<{ projectId: string; active: boolean } | null>(null);
+  useEffect(() => {
+    if (type !== "set-project-admins" || !adminsProject) return;
+    let cancelled = false;
+    loadRepMember(adminsProject.creator).then((m) => {
+      if (!cancelled) setAdminsCreatorActive({ projectId: adminsProject.id, active: m?.status === MemberStatus.ACTIVE });
+    });
+    return () => { cancelled = true; };
+  }, [type, adminsProject]);
+  const creatorStillActive = adminsCreatorActive?.projectId === adminsProject?.id && adminsCreatorActive?.active === true;
+  const adminsProblem =
+    !adminsProject
+      ? "No active project of this body's council."
+      : creatorStillActive
+        ? "The project's creator is an active member, so only they name its admins."
+        : adminsList.length > MAX_PROJECT_ADMINS
+          ? `At most ${MAX_PROJECT_ADMINS} admins.`
+          : new Set(adminsList).size !== adminsList.length
+            ? "Each admin must be a different address."
+            : adminsList.includes(adminsProject.creator)
+              ? "The creator can't be named as an admin."
+              : adminsList.some((a) => !/^[a-z]+1[02-9ac-hj-np-z]{38}$/.test(a))
+                ? "Enter member addresses, one per line."
+                : null;
 
   // Proposed budget-backed projects this body may approve: the project's
   // council or that council's Operations Committee (x/rep ApproveProject).
@@ -427,7 +477,7 @@ export default function NewCommunityProposal({
   const [curationReviewId, setCurationReviewId] = useState("");
   const [curationUpheld, setCurationUpheld] = useState(false);
   const [curationReason, setCurationReason] = useState("");
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     const id = curationCollectionId.trim();
     if (type !== "resolve-curation" || !/^\d+$/.test(id)) {
       setChallengedReviews(null);
@@ -445,7 +495,7 @@ export default function NewCommunityProposal({
       })
       .catch(() => { if (!cancelled) setChallengedReviews([]); });
     return () => { cancelled = true; };
-  }, [type, curationCollectionId]);
+  }), [type, curationCollectionId]);
 
   // x/storage proposals: StorageProposalFields owns the fields and reports
   // the message it would send, or what is wrong with the fields.
@@ -526,12 +576,12 @@ export default function NewCommunityProposal({
   // unhide-post for a group that can't unhide), drop back to the always-on
   // general signaling vote rather than letting the form render a non-submittable
   // body.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (allowedMessages === null) return;
     if (!visibleProposalTypes.find((pt) => pt.value === type)) {
       setType("general");
     }
-  }, [allowedMessages, visibleProposalTypes, type]);
+  }), [allowedMessages, visibleProposalTypes, type]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -730,6 +780,19 @@ export default function NewCommunityProposal({
             MsgCompleteProject.fromPartial({ creator: group.policy_address, projectId: BigInt(completeProjectId) })
           ).finish(),
         });
+      } else if (type === "set-project-admins") {
+        if (adminsProblem || !adminsProject) throw new Error(adminsProblem ?? "Pick a project.");
+        const { MsgSetProjectAdmins } = await import("@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/tx");
+        innerMessages.push({
+          typeUrl: RepMsgTypeUrls.SetProjectAdmins,
+          value: MsgSetProjectAdmins.encode(
+            MsgSetProjectAdmins.fromPartial({
+              creator: group.policy_address,
+              projectId: BigInt(adminsProject.id),
+              admins: adminsList,
+            })
+          ).finish(),
+        });
       } else if (type === "approve-project") {
         if (approveProblem || !approveTarget || approveBudgetMicro === null || approveSparkMicro === null) {
           throw new Error(approveProblem ?? "Pick a project to approve.");
@@ -819,6 +882,9 @@ export default function NewCommunityProposal({
           cancelMigrationId,
           completeProjectName: activeProjects.find((p) => p.id === completeProjectId)?.name ?? "",
           completeProjectId,
+          adminsProjectId: adminsProject?.id ?? "",
+          adminsProjectName: adminsProject?.name ?? "",
+          adminsCount: adminsList.length,
           approveProjectId: approveTarget?.id ?? "",
           approveProjectName: approveTarget?.name ?? "",
           approveBudget: approveBudget.trim() || "0",
@@ -1362,7 +1428,7 @@ export default function NewCommunityProposal({
             rejected. It counts against this body&apos;s spend limit and the tier&apos;s treasury
             {" "}{config.displayDenom}{" "}
             cap. The chain refuses it if one of this body&apos;s members is the assignee,
-            apprentice, initiative creator or project creator.
+            the initiative creator, or the project&apos;s creator or one of its admins.
           </p>
         </div>
       )}
@@ -1499,6 +1565,55 @@ export default function NewCommunityProposal({
             and the rest comes back when the project ends. The project&apos;s creator is left out of the vote
             (a body with a single member is exempt), and the proposal can carry no other action.
           </p>
+        </div>
+      )}
+
+      {type === "set-project-admins" && (
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-zinc-300">Project</label>
+            {recoverableProjects.length === 0 ? (
+              <p className="text-sm text-zinc-500">No active project of this body&apos;s council.</p>
+            ) : (
+              <select
+                value={adminsProject?.id ?? ""}
+                onChange={(e) => setAdminsProjectId(e.target.value)}
+                className="sd-select w-full"
+              >
+                {recoverableProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    #{p.id} {p.name} ({councilLabel(p.council)})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {adminsProject && (
+            <p className="text-xs text-zinc-500">
+              Creator: <NameOrAddress address={adminsProject.creator} />
+              {(adminsProject.admins?.length ?? 0) > 0 && <> · {adminsProject.admins!.length} admin(s) now</>}
+              {(adminsProject.invited_admins?.length ?? 0) > 0 && <> · {adminsProject.invited_admins!.length} invited</>}
+            </p>
+          )}
+          <div>
+            <label htmlFor="recoverAdmins" className="mb-1.5 block text-sm font-medium text-zinc-300">
+              Admins
+            </label>
+            <textarea
+              id="recoverAdmins"
+              value={adminsText}
+              onChange={(e) => setAdminsText(e.target.value)}
+              rows={4}
+              placeholder="One member address per line"
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 font-mono text-xs text-white placeholder:text-zinc-600 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          <p className="text-xs text-zinc-500">
+            This is the whole list: a current admin left out is removed, a new address is invited and takes the seat
+            only by accepting. It works only for an active project of this body&apos;s council whose creator is no
+            longer an active member, and gives this body no power to edit the project.
+          </p>
+          {adminsProblem && <p className="text-xs text-amber-400">{adminsProblem}</p>}
         </div>
       )}
 
@@ -1682,6 +1797,7 @@ export default function NewCommunityProposal({
             (type === "cancel-migration" && !cancelMigrationId) ||
             (type === "complete-project" && !completeProjectId) ||
             (type === "approve-project" && !!approveProblem) ||
+            (type === "set-project-admins" && !!adminsProblem) ||
             (type === "resolve-curation" && !curationReviewId) ||
             (type === "sponsor-initiative" && (!sponsorInitiativeId.trim() || !sponsorAmount.trim() || sponsorTarget === null))
           }
@@ -1721,6 +1837,9 @@ function defaultMetadata(
     cancelMigrationId?: string;
     completeProjectName?: string;
     completeProjectId?: string;
+    adminsProjectId?: string;
+    adminsProjectName?: string;
+    adminsCount?: number;
     approveProjectId?: string;
     approveProjectName?: string;
     approveBudget?: string;
@@ -1761,6 +1880,8 @@ function defaultMetadata(
       return `Cancel membership move #${ctx.cancelMigrationId || "?"}`;
     case "complete-project":
       return `Complete project #${ctx.completeProjectId || "?"} ${ctx.completeProjectName || ""}`.trim();
+    case "set-project-admins":
+      return `Name ${ctx.adminsCount ?? 0} admin(s) for project #${ctx.adminsProjectId || "?"} ${ctx.adminsProjectName || ""}`.trim();
     case "approve-project": {
       const spark = ctx.approveSpark && ctx.approveSpark !== "0" ? ` and ${ctx.approveSpark} ${ctx.displayDenom}` : "";
       return `Approve project #${ctx.approveProjectId || "?"}${ctx.approveProjectName ? ` "${ctx.approveProjectName}"` : ""} with ${ctx.approveBudget || "0"} ${ctx.dreamDenom || "DREAM"}${spark}`;

@@ -16,6 +16,7 @@ import {
 } from "@/lib/utils";
 import SearchableSelect from "@/components/contribute/SearchableSelect";
 import type { Validator, DelegationResponse, StakingParams } from "@/types/staking";
+import { deferEffect } from "@/lib/deferEffect";
 
 export type DelegateMode = "delegate" | "undelegate" | "redelegate";
 
@@ -75,11 +76,11 @@ export default function DelegateForm({
   const delegatedAmount = myDelegation?.balance.amount ?? "0";
 
   // Reset amount + destination whenever the active tab flips.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setAmountInput("");
     setDestOperator("");
     setError(null);
-  }, [mode]);
+  }), [mode]);
 
   const maxUspark = useMemo(() => {
     if (mode === "delegate") return availableBalance;

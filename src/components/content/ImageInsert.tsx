@@ -19,6 +19,7 @@ import OperatorFunds from "@/components/storage/OperatorFunds";
 import { errorMessage } from "@/lib/errors";
 import { formatSpark } from "@/lib/utils";
 import { requestId, type StorageQuote, type StorageRequest } from "@/types/storage";
+import { deferEffect } from "@/lib/deferEffect";
 
 const INPUT_CLASS =
   "w-full rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500";
@@ -117,7 +118,11 @@ export default function ImageInsert({
 
   const pending = open && (busy || !!file || !!url.trim());
   const reportPending = useRef(onPendingChange);
-  reportPending.current = onPendingChange;
+  // Kept current after every render (a ref must not be written while
+  // rendering). Declared before the effect that calls it, so it runs first.
+  useEffect(() => {
+    reportPending.current = onPendingChange;
+  });
   useEffect(() => {
     reportPending.current?.(pending);
     return () => reportPending.current?.(false);
@@ -156,7 +161,7 @@ export default function ImageInsert({
   // anything is uploaded or signed: at its full resolution unless that is
   // more than the storage network or this site takes, or, for the smaller
   // copy, as the image the dream itself shows.
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setPlan(null);
     setPlanError(null);
     if (kept === "none" || !file || !backend || !copyMaxBytes) return;
@@ -177,7 +182,7 @@ export default function ImageInsert({
     return () => {
       live = false;
     };
-  }, [kept, file, backend, copyMaxBytes, maxSmallBytes, maxSmallSide]);
+  }), [kept, file, backend, copyMaxBytes, maxSmallBytes, maxSmallSide]);
 
   // Fees are in micro units of the display denom, like every amount here.
   const feeLabel = plan?.quote ? `${formatSpark(plan.quote.total)} ${config.displayDenom}` : "";

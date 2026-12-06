@@ -22,6 +22,7 @@ import StorageOperatorPanel from "@/components/governance/StorageOperatorPanel";
 import { CHAIN_ARCHIVER_SERVICE_TYPE, STORAGE_ARWEAVE_SERVICE_TYPE } from "@/lib/chainArchiver";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
+import { deferEffect } from "@/lib/deferEffect";
 
 // x/service was added in chain commit 95a0e38 as the SPARK-bonded
 // accountability primitive for off-chain operators (Akash funders, pinning
@@ -145,9 +146,9 @@ export default function ServiceOperators() {
     }
   }, []);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }), [fetchData]);
 
   const filtered = filterType
     ? operators.filter((o) => o.service_type === filterType)

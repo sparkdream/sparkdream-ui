@@ -12,6 +12,7 @@ import CategoryList from "@/components/forum/CategoryList";
 import ThreadList from "@/components/forum/ThreadList";
 import ThreadDetail from "@/components/forum/ThreadDetail";
 import CreatePostForm from "@/components/forum/CreatePostForm";
+import { parseSubject } from "@/lib/subjects";
 import BountyList from "@/components/forum/BountyList";
 import SentinelPanel from "@/components/forum/SentinelPanel";
 import {
@@ -32,6 +33,7 @@ import type { Category } from "@/types/commons";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ScannedText from "@/components/content/ScannedText";
 import { bodyFormat, previewText } from "@/lib/contentScan/bodyFormat";
+import { deferEffect } from "@/lib/deferEffect";
 
 type View =
   | "all-threads"
@@ -39,6 +41,7 @@ type View =
   | "category-threads"
   | "top-posts"
   | "bonded"
+  | "polls"
   | "flagged"
   | "create"
   | "my-posts"
@@ -86,9 +89,9 @@ function SwarmPageInner() {
   const threadParam = searchParams.get("thread");
   const urlThreadId = threadParam && /^\d+$/.test(threadParam) ? threadParam : null;
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(urlThreadId);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setSelectedThreadId(urlThreadId);
-  }, [urlThreadId]);
+  }), [urlThreadId]);
   const { connected, ready, sessionActive, activeSession, address } = useWallet();
   const { isOpsCommitteeMember } = useCommonsCouncil(address);
   // The Flagged feed surfaces community-reported sparks; it's a moderation tool,
@@ -97,7 +100,19 @@ function SwarmPageInner() {
   const isEligibleSentinel = useIsEligibleSentinel(address);
   const canModerate = isEligibleSentinel || isOpsCommitteeMember;
 
-  const [view, setView] = useState<View>("all-threads");
+  // `?new=1&subject=<ref>` opens the new-spark form about a piece of content
+  // (the "Start a discussion" link on that content's page). The subject is a
+  // content reference such as "rep/project/5"; anything else is dropped.
+  const subjectParam = searchParams.get("subject");
+  const urlSubject = subjectParam && parseSubject(subjectParam) ? subjectParam : null;
+  const urlNew = searchParams.get("new") === "1" && !urlThreadId;
+  const [view, setView] = useState<View>(urlNew ? "create" : "all-threads");
+  const [createSubject, setCreateSubject] = useState<string | null>(urlNew ? urlSubject : null);
+  useEffect(() => deferEffect(() => {
+    if (!urlNew) return;
+    setCreateSubject(urlSubject);
+    setView("create");
+  }), [urlNew, urlSubject]);
   const [discussionsOpen, setDiscussionsOpen] = useLocalStorageBoolean("swarm-discussions-open", true);
   const [bountiesOpen, setBountiesOpen] = useLocalStorageBoolean("swarm-bounties-open", true);
   const [moderationOpen, setModerationOpen] = useLocalStorageBoolean("swarm-moderation-open", true);
@@ -191,6 +206,10 @@ function SwarmPageInner() {
 
   const switchView = (v: View) => {
     setView(v);
+    // Leaving the new-spark form drops the subject a deep link brought, and
+    // the link's params with it.
+    if (v !== "create") setCreateSubject(null);
+    if (urlNew && !selectedThreadId) window.history.replaceState(null, "", "/swarm");
     if (v !== "category-threads") setSelectedCategory(null);
     // When switching away from the detail via the sidebar (instead of the Back
     // button), close it synchronously and strip the URL param so the chosen
@@ -297,6 +316,17 @@ function SwarmPageInner() {
             <path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" />
           </svg>
           Bonded
+        </button>
+        <button
+          type="button"
+          className={`sd-side-item spark-item${effectiveView === "polls" ? " active" : ""}`}
+          onClick={() => switchView("polls")}
+          title="Sparks with an open member poll"
+        >
+          <svg className="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M4 6h10M4 12h16M4 18h7" strokeLinecap="round" />
+          </svg>
+          Polls
         </button>
         {canModerate && (
           <button
@@ -574,6 +604,18 @@ function SwarmPageInner() {
           onCreate={connected ? () => switchView("create") : undefined}
         />
       )}
+      {effectiveView === "polls" && (
+        <ThreadList
+          key={`polls-${listKey}`}
+          mode="polls"
+          onSelectThread={handleSelectThread}
+          tagFilter={tagFilter}
+          search={searchQuery}
+          sort={sort}
+          trustAddresses={trustAddresses}
+          onCreate={connected ? () => switchView("create") : undefined}
+        />
+      )}
       {effectiveView === "flagged" && (
         canModerate ? (
           <ThreadList
@@ -591,6 +633,7 @@ function SwarmPageInner() {
       )}
       {effectiveView === "create" && (
         <CreateThreadView
+          initialSubjects={createSubject ? [createSubject] : undefined}
           onCreated={handleCreated}
           onCancel={() => switchView("all-threads")}
         />
@@ -639,7 +682,15 @@ function SwarmPageInner() {
 }
 
 /** Wrapper that fetches categories for the "New spark" form. */
-function CreateThreadView({ onCreated, onCancel }: { onCreated: () => void; onCancel: () => void }) {
+function CreateThreadView({
+  initialSubjects,
+  onCreated,
+  onCancel,
+}: {
+  initialSubjects?: string[];
+  onCreated: () => void;
+  onCancel: () => void;
+}) {
   const [catId, setCatId] = useState("");
   const [categories, setCategories] = useState<Category[]>([]);
   const [loadingCats, setLoadingCats] = useState(true);
@@ -681,6 +732,7 @@ function CreateThreadView({ onCreated, onCancel }: { onCreated: () => void; onCa
         <CreatePostForm
           mode="thread"
           categoryId={catId}
+          initialSubjects={initialSubjects}
           onCreated={onCreated}
           onCancel={onCancel}
         />

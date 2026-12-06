@@ -15,6 +15,7 @@ import type { Initiative, JuryReview } from "@/types/rep";
 import MigrationObjectionSummary, { parseMigrationObjection } from "@/components/identity/MigrationObjection";
 import { useMyAliases } from "@/hooks/useMyAliases";
 import NameOrAddress from "@/components/NameOrAddress";
+import { deferEffect } from "@/lib/deferEffect";
 
 /** Endorsing juror of expert i, "" while pending. Older records lack the list. */
 function endorserOf(r: JuryReview, i: number): string {
@@ -101,9 +102,9 @@ export default function JuryDutyPanel() {
     }
   }, [address]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchSummons();
-  }, [fetchSummons]);
+  }), [fetchSummons]);
 
   const send = async (
     key: string,
@@ -516,9 +517,9 @@ export function ExpertTestimonyPanel() {
     }
   }, [address, isMine]);
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     fetchRequests();
-  }, [fetchRequests]);
+  }), [fetchRequests]);
 
   const testify = async (id: string) => {
     if (!address) return;

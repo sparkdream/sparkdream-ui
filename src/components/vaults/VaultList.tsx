@@ -9,6 +9,7 @@ import ErrorState from "@/components/ErrorState";
 import { INPUT_CLASS } from "@/components/permissions/fields";
 import type { Vault } from "@/types/vault";
 import { CARD, acceptedWeight, formatTtl, myWeight, totalWeight } from "./shared";
+import { deferEffect } from "@/lib/deferEffect";
 
 const PAGE = 50;
 
@@ -57,9 +58,9 @@ export default function VaultList({
     }
   };
 
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     load();
-  }, [load]);
+  }), [load]);
 
   return (
     <div className="space-y-6">

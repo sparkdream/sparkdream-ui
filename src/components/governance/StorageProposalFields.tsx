@@ -52,6 +52,7 @@ import {
   type StorageCouncilLimits,
   type StorageRequestResponse,
 } from "@/types/storage";
+import { deferEffect } from "@/lib/deferEffect";
 
 export type StorageProposalKind =
   | "storage-approve-operator"
@@ -244,16 +245,16 @@ export default function StorageProposalFields({
   // The address picked or typed, for the four approval kinds.
   const [pick, setPick] = useState("");
   const [typed, setTyped] = useState("");
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setPick("");
     setTyped("");
-  }, [kind, backendName]);
+  }), [kind, backendName]);
 
   // x/service operators of the backend's service type, and its approvals.
   const serviceType = backend?.service_type ?? "";
   const [serviceOps, setServiceOps] = useState<Operator[] | null>(null);
   const [approvedOps, setApprovedOps] = useState<ApprovedOperator[] | null>(null);
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     if (!operatorKind || !backendName || !serviceType) return;
     let live = true;
     setServiceOps(null);
@@ -267,7 +268,7 @@ export default function StorageProposalFields({
     return () => {
       live = false;
     };
-  }, [operatorKind, backendName, serviceType]);
+  }), [operatorKind, backendName, serviceType]);
 
   // Content scanners (x/service) and the approved list, one for every backend.
   const [scannerOps, setScannerOps] = useState<Operator[] | null>(null);
@@ -389,10 +390,10 @@ export default function StorageProposalFields({
   const [minFeeInput, setMinFeeInput] = useState("");
   const currentPrice = backend?.price_per_byte ?? "";
   const currentMinFee = backend?.min_fee ?? "";
-  useEffect(() => {
+  useEffect(() => deferEffect(() => {
     setPriceInput(currentPrice ? microToInput(currentPrice) : "");
     setMinFeeInput(currentMinFee ? microToInput(currentMinFee) : "");
-  }, [backendName, currentPrice, currentMinFee]);
+  }), [backendName, currentPrice, currentMinFee]);
   const priceMicro = displayAmountToMicro(priceInput);
   const minFeeMicro = displayAmountToMicro(minFeeInput);
 

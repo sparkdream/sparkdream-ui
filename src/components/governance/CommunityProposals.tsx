@@ -1,5 +1,7 @@
 "use client";
 
+import Discussions from "@/components/forum/Discussions";
+import { useUrlFocus } from "@/hooks/useUrlFocus";
 import { useEffect, useMemo, useState } from "react";
 import type { Group, Proposal, Member, Vote, TallyResult, AnonVoteTally } from "@/types/commons";
 import { ProposalStatus, VoteOption, VOTE_OPTION_LABELS, parseVoteOption } from "@/types/commons";
@@ -443,6 +445,9 @@ function CommonsProposalCard({
     }
   };
 
+  // `?proposal=<id>` (a spark that is about this proposal) opens the card.
+  const cardRef = useUrlFocus<HTMLElement>("proposal", proposal.id, () => { void loadDetail(); });
+
   const isVoting = proposal.status === ProposalStatus.SUBMITTED;
   const isAccepted = proposal.status === ProposalStatus.ACCEPTED;
 
@@ -471,7 +476,7 @@ function CommonsProposalCard({
       : null;
 
   return (
-    <article className="rounded-xl sd-hull-tile p-5">
+    <article ref={cardRef} className="rounded-xl sd-hull-tile p-5">
       {/* Header */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -527,6 +532,12 @@ function CommonsProposalCard({
       {/* Expanded details */}
       {expanded && detail && (
         <div className="mt-4 border-t border-zinc-800 pt-4">
+          {/* Swarm threads about this proposal; its proposer pins. */}
+          <Discussions
+            className="mb-4"
+            subject={`commons/proposal/${proposal.id}`}
+            managers={[proposal.proposer]}
+          />
           {/* Progress bar tally */}
           <TallyBar
             yes={parseFloat(detail.tally.yes_weight || "0")}

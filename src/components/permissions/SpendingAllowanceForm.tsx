@@ -12,6 +12,7 @@ import {
   AddressInput, Field, FormActions, FormShell, INPUT_CLASS, Preview,
   fmtDate, useResolvedAddress,
 } from "./fields";
+import { useConvictionClock } from "@/hooks/useConvictionClock";
 
 const HOUR = 3600;
 const DAY = 86_400;
@@ -21,6 +22,12 @@ const PERIODS = [
   { value: String(7 * DAY), label: "Per week" },
   { value: String(30 * DAY), label: "Per 30 days" },
 ];
+
+// When a grant made now expires, `seconds` from the moment of signing. Read
+// in the submit handler, never while rendering.
+function expiryFromNow(seconds: number): Date {
+  return new Date(Date.now() + seconds * 1000);
+}
 
 export default function SpendingAllowanceForm({
   params,
@@ -32,6 +39,9 @@ export default function SpendingAllowanceForm({
   onCancel: () => void;
 }) {
   const { signerAddress, signAndBroadcast } = useWallet();
+  // The shared coarse wall clock, in unix seconds (0 until the first client
+  // render): reading Date.now() while rendering is impure.
+  const clockNow = useConvictionClock();
   const { config: { denom: DENOM, displayDenom: DISPLAY, bech32Prefix } } = useChainConfig();
 
   const [spender, setSpender] = useState("");
@@ -85,7 +95,7 @@ export default function SpendingAllowanceForm({
     try {
       await signAndBroadcast([
         spendingAllowanceGrantMsg(
-          { granter: signerAddress ?? "", grantee: resolved.address ?? "", expiresAt: new Date(Date.now() + d * DAY * 1000), note },
+          { granter: signerAddress ?? "", grantee: resolved.address ?? "", expiresAt: expiryFromNow(d * DAY), note },
           { denom: DENOM, maxPerPeriod: budgetBase ?? "0", periodSeconds: int(period), allowedRecipients: recipients },
         ),
       ]);
@@ -180,7 +190,7 @@ export default function SpendingAllowanceForm({
           The spender can send up to <strong>{formatSpark(budgetBase)} {DISPLAY}</strong> per{" "}
           {formatPeriod(int(period))} from your wallet
           {restrict ? `, to ${recipients.length} approved address${recipients.length === 1 ? "" : "es"}` : ""},
-          until {fmtDate(Math.floor(Date.now() / 1000) + d * DAY)}.
+          until {fmtDate(clockNow + d * DAY)}.
         </Preview>
       )}
 
