@@ -8,7 +8,7 @@ import { ANONYMOUS_LABEL, isAnonymousAddress } from "@/lib/shield";
 
 // The name an address is shown under, following useDisplayName: the onchain
 // name, else the name of the address it migrated to. "" when it has neither.
-async function lookup(address: string): Promise<string> {
+export async function lookupDisplayName(address: string): Promise<string> {
   const name = await resolveWithCache(address);
   if (name) return name;
   const canonical = await resolveCanonical(address);
@@ -34,7 +34,7 @@ export function useAuthorNames(addresses: string[], enabled = true): Map<string,
     let live = true;
     for (const addr of key.split(",")) {
       if (isAnonymousAddress(addr)) continue;
-      lookup(addr).then((name) => {
+      lookupDisplayName(addr).then((name) => {
         if (!live || !name) return;
         const lower = name.toLowerCase();
         setResolved((prev) => (prev.get(addr) === lower ? prev : new Map(prev).set(addr, lower)));

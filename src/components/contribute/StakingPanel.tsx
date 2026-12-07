@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useWallet } from "@/contexts/WalletContext";
 import {
   stakesByStaker,
+  pendingStakeRewards,
   listRepInitiatives,
   listRepProjects,
   listRepMembers,
@@ -13,11 +14,13 @@ import {
 } from "@/lib/api";
 import { RepMsgTypeUrls } from "@/lib/tx";
 import { truncateAddress } from "@/lib/utils";
+import { lookupDisplayName } from "@/hooks/useAuthorNames";
 import { useIsRepMember } from "@/hooks/useIsRepMember";
 import type { RepStake } from "@/types/rep";
 import { STAKE_TARGET_LABELS, StakeTargetType } from "@/types/rep";
 import { stakeTargetTypeFromJSON } from "@sparkdreamnft/sparkdreamjs/sparkdream/rep/v1/stake";
 import SearchableSelect from "@/components/contribute/SearchableSelect";
+import CopyableAddress from "@/components/CopyableAddress";
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint, txErrorMessage } from "@/lib/errors";
 import { formatMicroDream, microToInput, toMicro } from "@/lib/stakeAmount";
@@ -25,6 +28,7 @@ import { useStakeableDream } from "@/hooks/useStakeableDream";
 import FundFromStake, { resolveFunding } from "@/components/FundFromStake";
 import { FUNDING_TARGET_TYPES, isMature, nowSeconds, partialUnstakeMsg, spellDuration } from "@/lib/stakeFunding";
 import { useSessionPermits } from "@/hooks/useSessionPermits";
+import { REWARD_BEARING_TYPES, stakeEarnings } from "@/lib/stakeEarnings";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 
 interface TargetOption {
@@ -33,15 +37,6 @@ interface TargetOption {
 }
 
 const formatDream = formatMicroDream;
-
-// Stakes that earn DREAM rewards (x/rep IsRewardBearingType). Settling one
-// before min_stake_duration_seconds forfeits what it has earned.
-const REWARD_BEARING_TYPES = new Set<string>([
-  StakeTargetType.INITIATIVE,
-  StakeTargetType.PROJECT,
-  StakeTargetType.MEMBER,
-  StakeTargetType.TAG,
-]);
 
 // What the New stake form offers. Author bonds are left out: the chain only
 // attaches them at posting time and refuses them through MsgStake
@@ -162,6 +157,24 @@ export default function StakingPanel() {
     };
   }, [fetchStakes]);
 
+  // Unclaimed rewards per stake (micro-DREAM), for the stakes that earn any.
+  // Re-read whenever the list is, so a claim or compound shows at once.
+  const [pendingRewards, setPendingRewards] = useState<Record<string, bigint>>({});
+  useEffect(() => {
+    let live = true;
+    for (const s of stakes) {
+      if (!REWARD_BEARING_TYPES.has(s.target_type)) continue;
+      pendingStakeRewards(s.id)
+        .then((r) => {
+          if (live) setPendingRewards((prev) => ({ ...prev, [s.id]: BigInt(r.pending_rewards || "0") }));
+        })
+        .catch(() => {});
+    }
+    return () => {
+      live = false;
+    };
+  }, [stakes]);
+
   // Auto-close the form once we learn the user isn't a member. Done at
   // render time as isMember changes, not in an effect.
   const [trackedIsMember, setTrackedIsMember] = useState(isMember);
@@ -228,6 +241,18 @@ export default function StakingPanel() {
               setFormTargetId(options[0].value);
             } else if (IDENTIFIER_DROPDOWN_TYPES.has(targetType)) {
               setFormTargetIdentifier(options[0].value);
+            }
+          }
+          // Members list by address at first; each name is filled in as it
+          // resolves, keeping the address beside it to tell namesakes apart.
+          if (targetType === StakeTargetType.MEMBER) {
+            for (const { value: addr, label } of options) {
+              lookupDisplayName(addr).then((name) => {
+                if (cancelled || !name) return;
+                setTargetOptions((prev) =>
+                  prev.map((o) => (o.value === addr ? { ...o, label: `${name} · ${label}` } : o))
+                );
+              });
             }
           }
         }
@@ -458,6 +483,9 @@ export default function StakingPanel() {
                 <option key={val} value={val}>{STAKE_TARGET_LABELS[val]}</option>
               ))}
             </select>
+            <p className="text-xs text-zinc-500">
+              {stakeEarnings(formTargetType, stakeable?.params, dream)}
+            </p>
 
             {/* Searchable dropdown for ID-based targets */}
             {showIdDropdown && (
@@ -605,21 +633,35 @@ export default function StakingPanel() {
         <div className="space-y-2">
           {stakes.map((s) => (
             <div key={s.id} className="rounded-xl sd-hull-tile px-4 py-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-xs font-medium text-indigo-400">
                       {STAKE_TARGET_LABELS[s.target_type] || s.target_type}
                     </span>
                     <span className="text-sm text-zinc-300">
-                      {s.target_identifier || `#${s.target_id}`}
+                      {s.target_type === StakeTargetType.MEMBER && s.target_identifier ? (
+                        <CopyableAddress address={s.target_identifier} resolveName />
+                      ) : (
+                        s.target_identifier || `#${s.target_id}`
+                      )}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-zinc-500">
                     Staked: {formatDream(s.amount)} {dream}
+                    {pendingRewards[s.id] !== undefined && (
+                      <>
+                        {" · "}Unclaimed: {formatDream(pendingRewards[s.id].toString())} {dream}
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    {stakeEarnings(s.target_type, stakeable?.params, dream, true)}
                   </p>
                 </div>
-                <div className="flex gap-1.5">
+                <div className="flex shrink-0 gap-1.5">
+                  {REWARD_BEARING_TYPES.has(s.target_type) && (
+                  <>
                   <button
                     onClick={() => handleClaim(s.id)}
                     disabled={actionLoading === `claim-${s.id}`}
@@ -634,6 +676,8 @@ export default function StakingPanel() {
                   >
                     {actionLoading === `compound-${s.id}` ? "..." : "Compound"}
                   </button>
+                  </>
+                  )}
                   <button
                     onClick={() => {
                       if (unstakeOpen === s.id) {
