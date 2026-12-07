@@ -8,11 +8,12 @@ import {
   getDelegatorRewards,
   getStakingParams,
   getStakingPool,
+  getValidatorCommission,
   listAllDelegationsByDelegator,
   listAllValidators,
   listUnbondingsByDelegator,
 } from "@/lib/api";
-import { DistributionMsgTypeUrls } from "@/lib/tx";
+import { buildClaimMsgs, claimsCommission, validatorOperatorAddress } from "@/lib/claimRewards";
 import {
   decCoinToBaseDenom,
   formatDecPercent,
@@ -47,6 +48,12 @@ export default function DelegationPanel() {
   const [pool, setPool] = useState<StakingPool | null>(null);
   const [params, setParams] = useState<StakingParams | null>(null);
   const [balance, setBalance] = useState<string>("0");
+  // Set when the connected wallet operates a validator: its operator address
+  // and the commission waiting there (floored base denom). Commission is a
+  // separate balance from delegation rewards and has its own withdrawal.
+  const [operatorAddress, setOperatorAddress] = useState<string | null>(null);
+  const [commission, setCommission] = useState<bigint>(BigInt(0));
+  const [includeCommission, setIncludeCommission] = useState(true);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -95,18 +102,33 @@ export default function DelegationPanel() {
         );
         setUnbondings(ubs?.unbonding_responses ?? []);
         setBalance(bal?.balance?.amount ?? "0");
+
+        const valoper = validatorOperatorAddress(address, config.bech32Prefix);
+        if (valoper && vals.some((v) => v.operator_address === valoper)) {
+          const comRes = await getValidatorCommission(valoper).catch(() => null);
+          const waiting = (comRes?.commission?.commission ?? [])
+            .filter((c) => c.denom === config.denom)
+            .reduce((acc, c) => acc + decCoinToBaseDenom(c.amount), BigInt(0));
+          setOperatorAddress(valoper);
+          setCommission(waiting);
+        } else {
+          setOperatorAddress(null);
+          setCommission(BigInt(0));
+        }
       } else {
         setDelegations([]);
         setRewards([]);
         setUnbondings([]);
         setBalance("0");
+        setOperatorAddress(null);
+        setCommission(BigInt(0));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [address, config.denom]);
+  }, [address, config.denom, config.bech32Prefix]);
 
   useEffect(() => deferEffect(() => {
     fetchAll();
@@ -193,19 +215,25 @@ export default function DelegationPanel() {
     [rewards]
   );
 
+  // What the claim button withdraws: delegation rewards, plus commission for
+  // an operator who has some waiting and has not unticked it.
+  const withCommission = claimsCommission({ operatorAddress, commission, includeCommission });
+  const claimTotal = totalRewards + (withCommission ? commission : BigInt(0));
+  const nothingToClaim = claimableRewards.length === 0 && !withCommission;
+
   const handleClaimAll = async () => {
-    if (!address || claimableRewards.length === 0) return;
+    if (!address || nothingToClaim) return;
     setClaimingAll(true);
     claimTx.setPhase(null);
     setError(null);
     try {
-      const msgs = claimableRewards.map((valAddr) => ({
-        typeUrl: DistributionMsgTypeUrls.WithdrawDelegatorReward,
-        value: {
-          delegatorAddress: address,
-          validatorAddress: valAddr,
-        },
-      }));
+      const msgs = buildClaimMsgs({
+        delegator: address,
+        rewardValidators: claimableRewards,
+        operatorAddress,
+        commission,
+        includeCommission,
+      });
       await signAndBroadcast(msgs, "", claimTx.setPhase);
       await fetchAll();
     } catch (e) {
@@ -252,22 +280,55 @@ export default function DelegationPanel() {
         {address && (
           <button
             onClick={handleClaimAll}
-            disabled={claimingAll || claimableRewards.length === 0}
+            disabled={claimingAll || nothingToClaim}
             className="sd-btn sd-btn-primary"
             title={
-              claimableRewards.length === 0
+              nothingToClaim
                 ? "No claimable rewards"
-                : `Withdraw from ${claimableRewards.length} validator${claimableRewards.length === 1 ? "" : "s"}`
+                : [
+                    claimableRewards.length > 0
+                      ? `Withdraw from ${claimableRewards.length} validator${claimableRewards.length === 1 ? "" : "s"}`
+                      : "",
+                    withCommission ? "withdraw your validator commission" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(", and ")
             }
           >
             {claimTx.buttonLabel(
-              claimableRewards.length === 0
+              nothingToClaim
                 ? "Claim rewards"
-                : `Claim ${formatSpark(totalRewards)} ${config.displayDenom}`,
+                : `Claim ${formatSpark(claimTotal)} ${config.displayDenom}`,
             )}
           </button>
         )}
       </div>
+
+      {/* Operators only: the claim is two balances, shown apart. */}
+      {address && operatorAddress && commission > BigInt(0) && (
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-[11px] text-zinc-400">
+          <span>
+            Delegation rewards{" "}
+            <span className="text-zinc-200">
+              {formatSpark(totalRewards)} {config.displayDenom}
+            </span>
+          </span>
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={includeCommission}
+              onChange={(e) => setIncludeCommission(e.target.checked)}
+              disabled={claimingAll}
+            />
+            <span>
+              Validator commission{" "}
+              <span className="text-zinc-200">
+                {formatSpark(commission)} {config.displayDenom}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       {claimingAll && claimTx.hint && (
         <p className="mb-3 text-[11px] text-zinc-500">{claimTx.hint}</p>

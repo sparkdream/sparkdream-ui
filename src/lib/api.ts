@@ -2875,6 +2875,14 @@ export async function getDelegatorRewards(
   );
 }
 
+// Commission a validator has earned and not withdrawn. Amounts are legacy
+// DecCoin strings like the rewards above; only the operator can withdraw.
+export async function getValidatorCommission(
+  operatorAddress: string
+): Promise<{ commission: { commission: { denom: string; amount: string }[] } }> {
+  return get(`/cosmos/distribution/v1beta1/validators/${operatorAddress}/commission`);
+}
+
 // Total bonded / not-bonded supply — drives validator voting-power percent.
 export async function getStakingPool(): Promise<StakingPoolResponse> {
   return get<StakingPoolResponse>("/cosmos/staking/v1beta1/pool");

@@ -12,6 +12,7 @@ import {
   spendingAllowanceGrantMsg,
 } from "./grantMsgs";
 import { normalizeSignValue } from "./signText";
+import { buildClaimMsgs, validatorOperatorAddress } from "./claimRewards";
 import { partialUnstakeMsg } from "./stakeFunding";
 import { emptyMintPolicyState, mintPolicyToMsg } from "../components/artifacts/CreateClassForm";
 import { addSourceMsg, cancelRequestMsg, disputeCompletionMsg, requestCopyMsg } from "./storageMsgs";
@@ -75,6 +76,7 @@ test("amino-signed transactions carry the messages the app built", async () => {
   const coin = (amount: string) => ({ denom: "uspark", amount });
   const send = { fromAddress: me, toAddress: me, amount: [coin("5")] };
   const policy = "sprkdrm1policy0000000000000000000000000000000000000000000";
+  const myValidator = validatorOperatorAddress(me, "sprkdrm") as string;
   const grantBase = { granter: me, grantee: me, expiresAt: new Date("2027-01-01T00:00:00Z"), note: " a note " };
 
   const cases: Array<{ label: string; msgs: { typeUrl: string; value: unknown }[] }> = [
@@ -322,6 +324,18 @@ test("amino-signed transactions carry the messages the app built", async () => {
     {
       label: "plain bank send",
       msgs: [{ typeUrl: "/cosmos.bank.v1beta1.MsgSend", value: send }],
+    },
+    {
+      // the Delegate screen's claim for a validator operator: rewards on the
+      // self-delegation plus the validator's commission, one tx
+      label: "operator claim: delegation rewards and validator commission",
+      msgs: buildClaimMsgs({
+        delegator: me,
+        rewardValidators: [myValidator],
+        operatorAddress: myValidator,
+        commission: BigInt(1),
+        includeCommission: true,
+      }),
     },
   ];
 

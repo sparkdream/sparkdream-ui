@@ -24,17 +24,19 @@ export const StakingMsgTypeUrls = {
   CancelUnbondingDelegation: "/cosmos.staking.v1beta1.MsgCancelUnbondingDelegation",
 } as const;
 
-// Cosmos SDK x/distribution — only WithdrawDelegatorReward is exposed in
-// the UI today (one msg per delegation, batched into a single tx by the
-// "Claim All Rewards" button).
 // ICS-20 token transfer to another chain over an IBC channel. Registry and
 // amino converter both come from cosmjs's defaults.
 export const IbcMsgTypeUrls = {
   Transfer: "/ibc.applications.transfer.v1.MsgTransfer",
 } as const;
 
+// Cosmos SDK x/distribution. The Delegate screen's claim button batches one
+// WithdrawDelegatorReward per delegation into a single tx, plus
+// WithdrawValidatorCommission when the wallet operates a validator
+// (src/lib/claimRewards.ts).
 export const DistributionMsgTypeUrls = {
   WithdrawDelegatorReward: "/cosmos.distribution.v1beta1.MsgWithdrawDelegatorReward",
+  WithdrawValidatorCommission: "/cosmos.distribution.v1beta1.MsgWithdrawValidatorCommission",
   SetWithdrawAddress: "/cosmos.distribution.v1beta1.MsgSetWithdrawAddress",
 } as const;
 
