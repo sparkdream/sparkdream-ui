@@ -6,7 +6,7 @@ import { useAutoLoadImages } from "@/hooks/useAutoLoadImages";
 import { useStorageCopy } from "@/hooks/useStorageCopy";
 import { useMyUpload } from "@/hooks/useMyUpload";
 import { useVerdict } from "@/hooks/useVerdict";
-import { ImageLoadBar, RescanButton } from "@/components/content/ScannedMedia";
+import { CopyImageAddress, ImageLoadBar, RescanButton } from "@/components/content/ScannedMedia";
 import MarkdownText from "@/components/content/MarkdownText";
 import { splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
 import { arweaveGateway, loadVerifiedImage } from "@/lib/contentScan/media";
@@ -42,6 +42,7 @@ export function BodyImage({ uri, alt, copy }: { uri: string; alt: string; copy?:
           {/* A verified blob URL, so next/image has nothing to optimise. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={shown} alt={alt} className="block max-h-[80vh] max-w-full" />
+          <CopyImageAddress uri={uri} besideRescan />
           <RescanButton overlay uri={uri} onChanged={rescanned} />
         </span>
       ) : (

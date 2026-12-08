@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ImageLoadBar } from "@/components/content/ScannedMedia";
+import { CopyImageAddress, ImageLoadBar } from "@/components/content/ScannedMedia";
 import KeepPermanently from "@/components/storage/KeepPermanently";
 import { hasPermanentCopy } from "@/lib/contentScan/media";
 import type { FederatedImage, FederatedMedia } from "@/lib/federationMedia";
@@ -39,8 +39,11 @@ function FederatedImageView({ image }: { image: FederatedImage }) {
     <figure className="min-w-0">
       {src ? (
         // A verified blob URL, so next/image has nothing to optimise.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={image.alt} title={image.alt || undefined} className="block max-h-72 max-w-full rounded-lg" />
+        <span className="relative inline-block max-w-full overflow-hidden rounded-lg align-top">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={image.alt} title={image.alt || undefined} className="block max-h-72 max-w-full" />
+          <CopyImageAddress uri={image.url} />
+        </span>
       ) : (
         <ImageLoadBar
           uri={image.url}

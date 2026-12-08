@@ -231,6 +231,83 @@ export function RescanButton({
 }
 
 /**
+ * A link symbol on a shown image that copies the address the chain records
+ * for it (not this site's copy of the file, which is what is on screen for an
+ * image hosted elsewhere). It copies and does not link: opening the address
+ * would send the reader's browser to the original host. Drawn in the top
+ * right corner of the enclosing `relative` box; with `besideRescan` it sits
+ * to the left of the refresh symbol whenever that one is shown.
+ */
+export function CopyImageAddress({ uri, besideRescan = false }: { uri: string; besideRescan?: boolean }) {
+  const [rescan, setRescan] = useState<{ uri: string; yes: boolean } | null>(null);
+  const [done, setDone] = useState<"copied" | "failed" | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  useEffect(() => {
+    if (!besideRescan) return;
+    let live = true;
+    void canRescan(uri)
+      .catch(() => false)
+      .then((yes) => {
+        if (live) setRescan({ uri, yes });
+      });
+    return () => {
+      live = false;
+    };
+  }, [uri, besideRescan]);
+
+  if (!uri) return null;
+  const shifted = besideRescan && !!rescan && rescan.uri === uri && rescan.yes;
+  const copy = async () => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(uri);
+      ok = true;
+    } catch {
+      // No clipboard access (an insecure page, or the browser refused).
+    }
+    setDone(ok ? "copied" : "failed");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setDone(null), 2000);
+  };
+  const label = `Copy this image's address: ${uri}`;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          void copy();
+        }}
+        title={label}
+        aria-label={label}
+        className={`absolute top-2 z-10 rounded-full bg-black/60 p-1.5 text-zinc-200 backdrop-blur-sm hover:bg-black/80 hover:text-white ${shifted ? "right-11" : "right-2"}`}
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          {done === "copied" ? (
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+          ) : (
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M13.8 10.2a4 4 0 00-5.6 0l-3 3a4 4 0 005.6 5.6l1.1-1.1M10.2 13.8a4 4 0 005.6 0l3-3a4 4 0 00-5.6-5.6l-1.1 1.1"
+            />
+          )}
+        </svg>
+      </button>
+      {done && (
+        <span
+          role="status"
+          className={`absolute top-11 z-10 rounded bg-black/75 px-1.5 py-0.5 text-xs text-zinc-200 ${shifted ? "right-11" : "right-2"}`}
+        >
+          {done === "copied" ? "Address copied" : "Couldn't copy"}
+        </span>
+      )}
+    </>
+  );
+}
+
+/**
  * The "image not loaded" bar for an external image. Nothing is fetched until
  * the URI has a clean verdict; then the image loads straight away, or, if
  * the reader has chosen to be asked (Settings, Privacy), on "Load image".

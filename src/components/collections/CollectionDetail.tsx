@@ -62,7 +62,7 @@ import AnonymousToggle from "@/components/AnonymousToggle";
 import { SHIELD_PHASE_LABELS, useAnonymousSubmit } from "@/hooks/useShieldIdentity";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
-import { ImageLoadBar, RescanButton, ScannedLink } from "@/components/content/ScannedMedia";
+import { CopyImageAddress, ImageLoadBar, RescanButton, ScannedLink } from "@/components/content/ScannedMedia";
 import OnChainReferencePanel from "@/components/collections/OnChainReferencePanel";
 import { containsDataURI, DATA_URI_FIELD_ERROR } from "@/lib/mediaLabels";
 import { describeTxError } from "@/lib/errors";
@@ -1443,6 +1443,7 @@ export default function CollectionDetail({ collectionId, onBack }: CollectionDet
                                   {/* A blob URL of the hash-checked bytes: nothing for next/image to optimise. */}
                                   {/* eslint-disable-next-line @next/next/no-img-element */}
                                   <img src={blob} alt={item.title || ""} className="block max-h-96 max-w-full" />
+                                  <CopyImageAddress uri={uri} besideRescan />
                                   <RescanButton overlay uri={uri} onChanged={forget} />
                                 </span>
                               </div>

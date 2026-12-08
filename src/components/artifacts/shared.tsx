@@ -8,7 +8,7 @@ import { getArtifactParams, invalidateArtifacts } from "@/lib/artifactApi";
 import { formatDurationApprox, formatSpark, parseSparkToUspark } from "@/lib/utils";
 import { describeTxError } from "@/lib/errors";
 import { arweaveId, isFetchableUri, isPermanentCopy } from "@/lib/contentScan/media";
-import { ImageLoadBar, RescanButton, useExternalMode } from "@/components/content/ScannedMedia";
+import { CopyImageAddress, ImageLoadBar, RescanButton, useExternalMode } from "@/components/content/ScannedMedia";
 import {
   BurnAuthorization,
   ContentStatus,
@@ -381,6 +381,7 @@ export function ArtifactMedia({
         ) : (
           placeholder
         )}
+        {blobUrl && <CopyImageAddress uri={uri} besideRescan={fetchable} />}
         {fetchable && <RescanButton overlay uri={uri} onChanged={() => setShown(null)} />}
       </div>
       {fetchable && !blobUrl && (
