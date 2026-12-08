@@ -100,3 +100,98 @@ export function headPinned(target: PublicTarget, timeoutMs: number): Promise<num
     req.end();
   });
 }
+
+export type GuardedGet =
+  | { ok: true; bytes: Uint8Array; contentType: string }
+  | { ok: false; reason: "refused" | "unreachable" | "too-large" | "status"; status?: number };
+
+function getOnce(
+  u: URL,
+  target: PublicTarget,
+  maxBytes: number,
+  deadline: number
+): Promise<GuardedGet | { redirect: string }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v: GuardedGet | { redirect: string }) => {
+      if (!settled) {
+        settled = true;
+        resolve(v);
+      }
+    };
+    const req = request(
+      {
+        host: target.host,
+        method: "GET",
+        path: u.pathname + u.search,
+        agent: false,
+        lookup: pinnedLookup(target.address),
+        headers: { accept: "image/*,*/*;q=0.5", "user-agent": "media-cache" },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          let next: string;
+          try {
+            next = new URL(res.headers.location, u).toString();
+          } catch {
+            return done({ ok: false, reason: "refused" });
+          }
+          return done({ redirect: next });
+        }
+        if (status !== 200) {
+          res.resume();
+          return done({ ok: false, reason: "status", status });
+        }
+        if (Number(res.headers["content-length"] || 0) > maxBytes) {
+          req.destroy();
+          return done({ ok: false, reason: "too-large" });
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (c: Buffer) => {
+          size += c.length;
+          if (size > maxBytes) {
+            req.destroy();
+            done({ ok: false, reason: "too-large" });
+          } else chunks.push(c);
+        });
+        res.on("end", () =>
+          done({ ok: true, bytes: new Uint8Array(Buffer.concat(chunks)), contentType: String(res.headers["content-type"] || "") })
+        );
+        res.on("error", () => done({ ok: false, reason: "unreachable" }));
+      }
+    );
+    const timer = setTimeout(() => req.destroy(new Error("timed out")), Math.max(1, deadline - Date.now()));
+    req.on("error", () => done({ ok: false, reason: "unreachable" }));
+    req.on("close", () => {
+      clearTimeout(timer);
+      done({ ok: false, reason: "unreachable" });
+    });
+    req.end();
+  });
+}
+
+/**
+ * GET an address someone else wrote, for this server to read the file there.
+ * Every hop (the address and up to `maxRedirects` redirects) must be a public
+ * https origin by publicHttpsTarget, and is reached at the address that was
+ * checked. Nothing past `maxBytes` is read, and the whole exchange has
+ * `timeoutMs`.
+ */
+export async function getPublicHttps(
+  url: string,
+  opts: { maxBytes: number; timeoutMs: number; maxRedirects?: number; resolve?: Resolve }
+): Promise<GuardedGet> {
+  const deadline = Date.now() + opts.timeoutMs;
+  let next = url;
+  for (let hop = 0; hop <= (opts.maxRedirects ?? 3); hop++) {
+    const target = await publicHttpsTarget(next, opts.resolve);
+    if (!target) return { ok: false, reason: "refused" };
+    const res = await getOnce(new URL(next), target, opts.maxBytes, deadline);
+    if (!("redirect" in res)) return res;
+    next = res.redirect;
+  }
+  return { ok: false, reason: "refused" };
+}

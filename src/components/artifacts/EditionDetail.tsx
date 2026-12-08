@@ -350,7 +350,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
             {withheld ? (
               <div className="flex aspect-square w-full max-w-xs items-center justify-center rounded-xl bg-zinc-900/70 text-xs text-zinc-600">Withheld</div>
             ) : (
-              <ArtifactMedia key={md?.uri || ""} uri={md?.uri || ""} />
+              <ArtifactMedia key={md?.uri || ""} uri={md?.uri || ""} sha256={md?.uri_hash} />
             )}
           </div>
           <div className="min-w-0 flex-1">

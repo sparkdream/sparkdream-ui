@@ -19,6 +19,7 @@ import {
 } from "./policy";
 import { DEFAULT_ARWEAVE_GATEWAY } from "@/lib/storageRules";
 import { deleteObject, listKeys, objectExists, putObject, type S3Config } from "./s3";
+import { externalPolicy } from "@/lib/mediaCache/server";
 
 export interface UploadConfig {
   s3: S3Config;
@@ -105,6 +106,9 @@ export function publicPolicy(cfg: UploadConfig | null, env: NodeJS.ProcessEnv = 
     // whether or not this site takes uploads.
     arweave_gateway: cfg?.arweaveGateway ?? arweaveGateway(env),
     permanent_copies: permanentCopiesOn(env),
+    // How external images (ipfs://, https://) are shown: from this site's
+    // copy, from their own host, or not at all (lib/mediaCache).
+    external: externalPolicy(env),
     // The browser writes its authorisation's expiry by this clock, not its own.
     server_time: Date.now(),
   };

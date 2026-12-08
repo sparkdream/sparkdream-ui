@@ -62,7 +62,7 @@ import AnonymousToggle from "@/components/AnonymousToggle";
 import { SHIELD_PHASE_LABELS, useAnonymousSubmit } from "@/hooks/useShieldIdentity";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
-import { ImageLoadBar, ScannedLink } from "@/components/content/ScannedMedia";
+import { ImageLoadBar, RescanButton, ScannedLink } from "@/components/content/ScannedMedia";
 import OnChainReferencePanel from "@/components/collections/OnChainReferencePanel";
 import { containsDataURI, DATA_URI_FIELD_ERROR } from "@/lib/mediaLabels";
 import { describeTxError } from "@/lib/errors";
@@ -1423,12 +1423,39 @@ export default function CollectionDetail({ collectionId, onBack }: CollectionDet
 
                     {expandedItem === item.id && (
                       <div className="border-t border-zinc-800 px-4 py-3">
-                        {item.image_uri && !loadedImages.has(item.id) && (
-                          <ImageLoadBar
-                            uri={item.image_uri}
-                            onLoaded={(url) => setLoadedImages((prev) => new Map(prev).set(item.id, url))}
-                          />
-                        )}
+                        {/* The item's image at a size worth looking at, with the
+                            refresh symbol in its corner (an https:// image on
+                            another host can change). Before it loads, the bar
+                            and the symbol beside it. */}
+                        {item.image_uri &&
+                          (() => {
+                            const uri = item.image_uri;
+                            const forget = () =>
+                              setLoadedImages((prev) => {
+                                const next = new Map(prev);
+                                next.delete(item.id);
+                                return next;
+                              });
+                            const blob = loadedImages.get(item.id);
+                            return blob ? (
+                              <div className="mb-3">
+                                <span className="relative inline-block max-w-full overflow-hidden rounded-lg align-top">
+                                  {/* A blob URL of the hash-checked bytes: nothing for next/image to optimise. */}
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={blob} alt={item.title || ""} className="block max-h-96 max-w-full" />
+                                  <RescanButton overlay uri={uri} onChanged={forget} />
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="mb-3">
+                                <ImageLoadBar
+                                  uri={uri}
+                                  onLoaded={(url) => setLoadedImages((prev) => new Map(prev).set(item.id, url))}
+                                />
+                                <RescanButton uri={uri} onChanged={forget} />
+                              </div>
+                            );
+                          })()}
                         <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
                           <div>
                             <dt className="text-xs text-zinc-500">Added by</dt>

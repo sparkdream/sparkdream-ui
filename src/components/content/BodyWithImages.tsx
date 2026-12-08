@@ -6,7 +6,7 @@ import { useAutoLoadImages } from "@/hooks/useAutoLoadImages";
 import { useStorageCopy } from "@/hooks/useStorageCopy";
 import { useMyUpload } from "@/hooks/useMyUpload";
 import { useVerdict } from "@/hooks/useVerdict";
-import { ImageLoadBar } from "@/components/content/ScannedMedia";
+import { ImageLoadBar, RescanButton } from "@/components/content/ScannedMedia";
 import MarkdownText from "@/components/content/MarkdownText";
 import { splitBodyImages, type CopyLink } from "@/lib/contentScan/bodyImages";
 import { arweaveGateway, loadVerifiedImage } from "@/lib/contentScan/media";
@@ -28,14 +28,27 @@ export function BodyImage({ uri, alt, copy }: { uri: string; alt: string; copy?:
   const [full, setFull] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const shown = full ?? src;
+  const rescanned = () => {
+    setSrc(null);
+    setFailed(false);
+  };
   return (
     <figure className="my-3">
+      {/* An https:// image on another host can change, so it carries a refresh
+          symbol: in its top right corner once shown, beside the bar before
+          that. The site's own uploads show none. */}
       {shown ? (
-        // A verified blob URL, so next/image has nothing to optimise.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={shown} alt={alt} className="max-h-[80vh] max-w-full rounded-lg" />
+        <span className="relative inline-block max-w-full overflow-hidden rounded-lg align-top">
+          {/* A verified blob URL, so next/image has nothing to optimise. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={shown} alt={alt} className="block max-h-[80vh] max-w-full" />
+          <RescanButton overlay uri={uri} onChanged={rescanned} />
+        </span>
       ) : (
-        <ImageLoadBar uri={uri} onLoaded={setSrc} onFailed={() => setFailed(true)} />
+        <>
+          <ImageLoadBar uri={uri} onLoaded={setSrc} onFailed={() => setFailed(true)} />
+          <RescanButton uri={uri} onChanged={rescanned} />
+        </>
       )}
       {alt && <figcaption className="text-xs text-zinc-500">{alt}</figcaption>}
       {copy && (

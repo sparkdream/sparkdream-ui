@@ -7,6 +7,8 @@ import { useTxAction } from "@/hooks/useTxAction";
 import { getArtifactParams, invalidateArtifacts } from "@/lib/artifactApi";
 import { formatDurationApprox, formatSpark, parseSparkToUspark } from "@/lib/utils";
 import { describeTxError } from "@/lib/errors";
+import { arweaveId, isFetchableUri, isPermanentCopy } from "@/lib/contentScan/media";
+import { ImageLoadBar, RescanButton, useExternalMode } from "@/components/content/ScannedMedia";
 import {
   BurnAuthorization,
   ContentStatus,
@@ -21,6 +23,7 @@ import {
   type TokenMetadata,
   type TokenView,
 } from "@/types/artifact";
+import PermanentMedia from "./PermanentMedia";
 import type { TokenMetadata as MsgTokenMetadata } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/types";
 
 // ---- Labels ---------------------------------------------------------------
@@ -241,6 +244,7 @@ export function MetadataEditor({
         className={`${fieldCls} font-mono text-xs`}
         disabled={disabled}
       />
+      <PermanentMedia onUse={(uri, uriHash) => set({ uri, uriHash })} disabled={disabled} />
       <div className="space-y-1.5">
         {value.attributes.map((a, i) => (
           <div key={i} className="flex gap-2">
@@ -284,15 +288,6 @@ export function MetadataEditor({
 
 // ---- Media ----------------------------------------------------------------
 
-function hostOf(uri: string): string | null {
-  try {
-    const u = new URL(uri);
-    return u.protocol === "https:" ? u.hostname.replace(/^www\./, "") : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The token's media URI, falling back to the class's token_uri_base + id. */
 export function tokenMediaUri(token: Token | null | undefined, cls: ArtifactClass | null | undefined): string {
   const own = token?.metadata?.uri?.trim();
@@ -303,22 +298,56 @@ export function tokenMediaUri(token: Token | null | undefined, cls: ArtifactClas
 }
 
 /**
- * Media referenced by a class or token. Nothing loads on its own: the URI has
- * not been checked, and fetching it would share the viewer's IP with its host.
- * An https image loads only after the viewer asks; other schemes (ipfs, ar)
- * are shown as text, since this site runs no gateway for them.
+ * Media referenced by a class, token or edition, under the same display
+ * policy as every other image on the site (docs/content-scanning.md §6):
+ * nothing is fetched until the content scanners have cleared the file at the
+ * address. Then it loads straight away, or on request if the reader prefers
+ * to be asked, as bytes that must hash to what the scanners checked. With
+ * `sha256` (the metadata's uri_hash) it loads only if that is also the file
+ * the artifact names. An ar:// address that is the chain's permanent copy of
+ * that file (x/storage) counts as cleared: a copy is made only of a scanned
+ * file. An ipfs:// or https:// image is read from this site's copy of the
+ * cleared file when the site keeps one (lib/mediaCache); an address the site
+ * can't or won't show is given as text. List thumbnails fetch nothing.
  */
 export function ArtifactMedia({
   uri,
+  sha256,
   size = "lg",
 }: {
   uri: string;
+  /** The media's SHA-256 from the metadata, when it names one. */
+  sha256?: string;
   size?: "sm" | "lg";
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const host = uri ? hostOf(uri) : null;
+  const wantHash = sha256 && /^[0-9a-f]{64}$/.test(sha256) ? sha256 : "";
+  const onArweave = !!uri && arweaveId(uri) !== null;
+  const mode = useExternalMode(uri);
+  // External kinds (ipfs, https) follow the site's policy; ar:// always loads.
+  const showable = mode === undefined ? false : mode === null ? isFetchableUri(uri) : mode !== "off";
+  const fetchable = !!uri && showable && size !== "sm";
+  // The verified bytes, as a blob URL, with the address they are for.
+  const [shown, setShown] = useState<{ key: string; url: string } | null>(null);
+  // Whether the address is the chain's permanent copy of the named file.
+  const [copy, setCopy] = useState<{ key: string; yes: boolean } | null>(null);
+  const key = `${uri}|${wantHash}`;
   const box = size === "sm" ? "h-12 w-12" : "aspect-square w-full max-w-xs";
+
+  useEffect(() => {
+    if (!fetchable || !onArweave || !wantHash) return;
+    let live = true;
+    void isPermanentCopy(uri, wantHash)
+      .catch(() => false)
+      .then((yes) => {
+        if (live) setCopy({ key: `${uri}|${wantHash}`, yes });
+      });
+    return () => {
+      live = false;
+    };
+  }, [fetchable, onArweave, uri, wantHash]);
+
+  const blobUrl = shown && shown.key === key ? shown.url : null;
+  const isCopy = !!copy && copy.key === key && copy.yes;
 
   const placeholder = (
     <svg
@@ -346,35 +375,33 @@ export function ArtifactMedia({
   return (
     <div className="space-y-2">
       <div className={`relative ${box} flex overflow-hidden rounded-xl bg-zinc-900/70`}>
-        {loaded && host && !failed ? (
-          /* `unoptimized` skips Next's optimizer, which would need every host allow-listed. */
-          <Image
-            src={uri}
-            alt=""
-            fill
-            sizes="320px"
-            unoptimized
-            className="object-contain"
-            onError={() => setFailed(true)}
-          />
+        {blobUrl ? (
+          /* A blob URL of verified bytes: nothing for Next's optimizer to fetch. */
+          <Image src={blobUrl} alt="" fill sizes="320px" unoptimized className="object-contain" />
         ) : (
           placeholder
         )}
+        {fetchable && <RescanButton overlay uri={uri} onChanged={() => setShown(null)} />}
       </div>
-      {uri && !loaded && host && (
-        <div className="flex max-w-xs flex-wrap items-center gap-2 rounded-lg bg-zinc-900/60 px-3 py-2 text-xs text-zinc-400">
-          <span className="min-w-0 flex-1">
-            Image not loaded. It&apos;s hosted on {host}, and loading it shares your IP address with that site.
-          </span>
-          <button type="button" onClick={() => setLoaded(true)} className="sd-btn sd-btn-secondary shrink-0">
-            Load image
-          </button>
+      {fetchable && !blobUrl && (
+        <div className="max-w-xs">
+          <ImageLoadBar
+            uri={uri}
+            pinnedSha256={wantHash}
+            clearedSha256={isCopy ? wantHash : ""}
+            onLoaded={(url) => setShown({ key, url })}
+          />
         </div>
       )}
-      {loaded && failed && (
-        <p className="max-w-xs text-xs text-zinc-500">This link didn&apos;t load as an image.</p>
+      {blobUrl && wantHash && (
+        <p className="max-w-xs text-xs text-emerald-300/80">Checked: this is the file the artifact names.</p>
       )}
-      {uri && !host && (
+      {uri && onArweave && (
+        <p className="max-w-xs break-all text-xs text-zinc-500">
+          Permanent copy at <span className="font-mono text-zinc-400">{uri}</span>
+        </p>
+      )}
+      {uri && mode !== undefined && !showable && (
         <p className="max-w-xs break-all text-xs text-zinc-500">
           Media at <span className="font-mono text-zinc-400">{uri}</span>. This site doesn&apos;t fetch it.
         </p>

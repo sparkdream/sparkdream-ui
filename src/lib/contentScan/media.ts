@@ -6,12 +6,13 @@
 // so its image does not load: the safe failure.
 
 import { loadUploadPolicy } from "@/lib/imageUpload/client";
+import { externalMode, type ExternalMode } from "@/lib/mediaCache/policy";
 import { DEFAULT_ARWEAVE_GATEWAY } from "@/lib/storageRules";
 import { sha256Hex } from "./protocol";
 
 export type ImageLoad =
   | { ok: true; url: string }
-  | { ok: false; reason: "unsupported" | "blocked" | "timeout" | "mismatch" | "no-crypto" | "error"; /** The HTTP status, when the host answered with a refusal. */ status?: number };
+  | { ok: false; reason: "unsupported" | "off" | "blocked" | "timeout" | "mismatch" | "no-crypto" | "error"; /** The HTTP status, when the host answered with a refusal. */ status?: number };
 
 /**
  * Whether a failed load says the file is not at its address any more: the
@@ -35,6 +36,70 @@ const loaded = new Map<string, string>();
 
 export function isFetchableUri(uri: string): boolean {
   return /^https:\/\//i.test(uri) || /^http:\/\//i.test(uri) || arweaveId(uri) !== null;
+}
+
+/**
+ * How this site shows the image at an external address (ipfs://, https://
+ * that is not the site's own storage): "cache", "direct" or "off". Null for
+ * every other address, which isFetchableUri decides.
+ */
+export async function externalImageMode(uri: string): Promise<ExternalMode | null> {
+  return externalMode(uri, (await loadUploadPolicy()).external);
+}
+
+/** Whether this site can show an image at `uri` at all, once it is cleared. */
+export async function canShowImage(uri: string): Promise<boolean> {
+  const mode = await externalImageMode(uri);
+  return mode === null ? isFetchableUri(uri) : mode !== "off";
+}
+
+/** Whether a reader can ask for the image at `uri` to be checked again (https only). */
+export async function canRescan(uri: string): Promise<boolean> {
+  const p = (await loadUploadPolicy()).external;
+  const mode = externalMode(uri, p);
+  return p.rescan && /^https:\/\//i.test(uri) && (mode === "cache" || mode === "direct");
+}
+
+export type RescanAsk = { ok: true } | { ok: false; reason: "too-soon" | "error"; retryAfter?: number };
+
+/** Ask the scanners, through the site, to look at an https:// address again. */
+export async function askRescan(uri: string): Promise<RescanAsk> {
+  try {
+    const res = await fetch("/api/media-cache/rescan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ uri }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.ok) return { ok: true };
+    const body = (await res.json().catch(() => ({}))) as { retry_after?: number };
+    return res.status === 429 ? { ok: false, reason: "too-soon", retryAfter: Number(body.retry_after) || undefined } : { ok: false, reason: "error" };
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+}
+
+/** Ask the site for its copy of a cleared external image, and load that. */
+async function fetchFromCache(uri: string, sha256: string): Promise<Fetched> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/media-cache?uri=${encodeURIComponent(uri)}`, { signal: AbortSignal.timeout(LOAD_TIMEOUT_MS + 15_000) });
+  } catch (err) {
+    return { ok: false, reason: timedOut(err) ? "timeout" : "error" };
+  }
+  if (res.status === 403) return { ok: false, reason: "off" };
+  if (res.status === 409) return { ok: false, reason: "mismatch" };
+  if (!res.ok) return { ok: false, reason: "error", status: res.status === 404 ? undefined : res.status };
+  let body: { url?: string; sha256?: string };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+  // The site copied the file its own verdict data names; if that is not the
+  // file this browser's verdict names, nothing loads.
+  if (!body.url || body.sha256 !== sha256) return { ok: false, reason: "mismatch" };
+  return fetchVerified(body.url, sha256);
 }
 
 /** The Arweave id of an ar:// address, or null. */
@@ -140,6 +205,18 @@ async function lookUpCopyTarget(sha256: string): Promise<string | null> {
 }
 
 /**
+ * Whether an ar:// address is the permanent copy the chain records for the
+ * file with this hash (x/storage). A copy is made only of a file the content
+ * scanners cleared, so such an address may be shown without a verdict of its
+ * own. A held or removed verdict still wins; the caller checks that.
+ */
+export async function isPermanentCopy(uri: string, sha256: string): Promise<boolean> {
+  if (arweaveId(uri) === null || !/^[0-9a-f]{64}$/.test(sha256)) return false;
+  const copy = await permanentCopyTarget(sha256);
+  return copy !== null && copy === (await fetchTarget(uri));
+}
+
+/**
  * `fallback: false` skips the permanent-copy lookup, for a caller that
  * already tries the copy itself.
  */
@@ -147,8 +224,10 @@ export async function loadVerifiedImage(uri: string, sha256: string, opts: { fal
   const key = `${uri}|${sha256}`;
   const hit = loaded.get(key);
   if (hit) return { ok: true, url: hit };
-  if (!isFetchableUri(uri)) return { ok: false, reason: "unsupported" };
-  let got = await fetchVerified(await fetchTarget(uri), sha256);
+  const mode = await externalImageMode(uri);
+  if (mode === "off") return { ok: false, reason: "off" };
+  if (mode !== "cache" && !isFetchableUri(uri)) return { ok: false, reason: "unsupported" };
+  let got = mode === "cache" ? await fetchFromCache(uri, sha256) : await fetchVerified(await fetchTarget(uri), sha256);
   if (!got.ok && got.reason !== "no-crypto" && opts.fallback !== false) {
     // An image that no longer loads from where it is hosted (or was replaced
     // there) is read from its permanent copy, if it has one.

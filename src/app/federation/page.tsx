@@ -4,6 +4,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { fediversePreview } from "@/lib/fediverse";
 import { useScannedBody } from "@/hooks/useScannedBody";
+import FederatedImages from "@/components/federation/FederatedImages";
+import { federatedMedia } from "@/lib/federationMedia";
 import { noticeText } from "@/components/content/ContentNotice";
 import Link from "next/link";
 import {
@@ -2034,6 +2036,7 @@ function QueueItem({
   showStatus?: boolean;
 }) {
   const who = c.creator_name || c.creator_identity;
+  const media = useMemo(() => federatedMedia(c.protocol_metadata), [c.protocol_metadata]);
   // Scanner display policy: the body is withheld when labelled as media and
   // shown only once cleared and hash-checked; removed or held hides it all.
   const scanned = useScannedBody({ kind: "federated", id: c.id, body: c.body, media_flags: c.media_flags });
@@ -2053,6 +2056,10 @@ function QueueItem({
         <span className="handle">{creatorHandle(c)}</span>
       </div>
       <div className="title" title={preview}>{preview}</div>
+      {/* The post's own images, unless the post is hidden or its text was held back. */}
+      {c.status !== FederatedContentStatus.HIDDEN && scanned.status !== "removed" && scanned.status !== "held" && (
+        <FederatedImages media={media} />
+      )}
       <div className="meta-line">
         <span className="hash">#{c.id}</span>
         <span className="peer">{c.peer_id}</span>

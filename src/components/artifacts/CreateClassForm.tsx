@@ -56,6 +56,7 @@ import {
   txFailure,
   type RoyaltyRow,
 } from "./shared";
+import PermanentMedia from "./PermanentMedia";
 
 // What a class is for. Each kind fixes `transferable`, `burn_authorization`
 // and `mutual` for the life of the class.
@@ -683,6 +684,14 @@ export default function CreateClassForm({ onCreated, onCancel }: Props) {
         <FieldLabel label="Cover media SHA-256" hint="Optional, lowercase hex.">
           <input value={uriHash} onChange={(e) => setUriHash(e.target.value)} className={`${fieldCls} font-mono text-xs`} />
         </FieldLabel>
+        <div className="sm:col-span-2">
+          <PermanentMedia
+            onUse={(u, h) => {
+              setUri(u);
+              setUriHash(h);
+            }}
+          />
+        </div>
         {!editions && (
           <div className="sm:col-span-2">
             <FieldLabel label="Token URI base" hint="Optional. A token without its own media uses this plus its id.">

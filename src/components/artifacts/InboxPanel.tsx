@@ -268,7 +268,7 @@ export default function InboxPanel({ onSelectClass, onSelectToken }: Props) {
                         {i.expires_at && <span>· {timeRemaining(i.expires_at)}</span>}
                       </div>
                       {!i.withheld && md?.description && <p className="text-sm text-zinc-300">{md.description}</p>}
-                      {!i.withheld && md?.uri && <ArtifactMedia key={md.uri} uri={md.uri} />}
+                      {!i.withheld && md?.uri && <ArtifactMedia key={md.uri} uri={md.uri} sha256={md.uri_hash} />}
                       {!i.withheld && <AttributeList attributes={md?.attributes} />}
                       {stuck && (
                         <p className="text-xs text-amber-300">

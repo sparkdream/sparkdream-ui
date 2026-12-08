@@ -12,6 +12,9 @@
 //     no open request needs them: the copy was made and settled, the request
 //     closed, or none was ever sent. This needs LCD_ENDPOINT; without it
 //     they are left alone;
+//   - this site's copies of external images (ext/) that a scanner has
+//     removed (the server also deletes these itself when it is next asked
+//     for one);
 //   - quota markers from weeks that are over.
 //
 // It does not yet delete an image when the dream that showed it expires or
@@ -168,6 +171,16 @@ for (const o of await list("src/")) {
   // Whether a request still needs the file is only known from the chain.
   else if (LCD && o.modified.getTime() < cutoff && !(await copyIsOpen(sha))) {
     doomed.push({ key: o.key, why: "no open permanent-copy request needs it", size: o.size });
+  }
+}
+// Copies of external images (src/lib/mediaCache): made only of a cleared
+// file, so one with a removal, or with no verdict at all, has no reader.
+for (const o of await list("ext/")) {
+  const sha = /^ext\/([0-9a-f]{64})\.[a-z]+$/.exec(o.key)?.[1];
+  if (!sha) continue;
+  if (removed.has(sha)) doomed.push({ key: o.key, why: "removed by a scanner", size: o.size });
+  else if (!seen.has(sha) && o.modified.getTime() < cutoff) {
+    doomed.push({ key: o.key, why: "copy of a file no scanner has a verdict for", size: o.size });
   }
 }
 for (const prefix of ["quota/", "srcquota/"]) {

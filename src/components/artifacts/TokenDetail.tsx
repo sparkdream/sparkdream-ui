@@ -335,7 +335,11 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
                 Withheld
               </div>
             ) : (
-              <ArtifactMedia key={tokenMediaUri(shown, cls)} uri={tokenMediaUri(shown, cls)} />
+              <ArtifactMedia
+                key={tokenMediaUri(shown, cls)}
+                uri={tokenMediaUri(shown, cls)}
+                sha256={shown.metadata?.uri?.trim() ? shown.metadata.uri_hash : undefined}
+              />
             )}
           </div>
           <div className="min-w-0 flex-1">
@@ -566,7 +570,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
             >
               <p className="text-xs text-zinc-500">
                 Fixed price in {config.displayDenom}. Nothing leaves your wallet until someone buys. From the price, a {bpsToPercent(saleFeeBps)} fee
-                {royaltyBps > 0 ? ` and a ${bpsToPercent(royaltyBps)} royalty` : ""} are taken.
+                {royaltyBps > 0 ? ` and a ${bpsToPercent(royaltyBps)} royalty are taken.` : " is taken."}
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <FieldLabel label={`Price (${config.displayDenom})`}>

@@ -188,7 +188,7 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
         <div className="flex flex-col gap-5 sm:flex-row">
           {!hidden && (
             <div className="sm:w-56 sm:shrink-0">
-              <ArtifactMedia key={cls.uri || ""} uri={cls.uri || ""} />
+              <ArtifactMedia key={cls.uri || ""} uri={cls.uri || ""} sha256={cls.uri_hash} />
             </div>
           )}
           <div className="min-w-0 flex-1">

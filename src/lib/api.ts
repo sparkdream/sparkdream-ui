@@ -889,19 +889,29 @@ export async function getGrant(id: string): Promise<GetGrantResponse> {
 
 // Grants issued by a granter. Revoked, declined and expired grants are
 // deleted chain-side, so this is live grants plus COMPLETED / FIRED ones.
+// The REST gateway reads an enum in a query string as its number only: the
+// name ("?type=GRANT_TYPE_RECURRING_PULL") is refused with code 3.
+const GRANT_TYPE_NUMBER: Record<GrantType, number> = {
+  GRANT_TYPE_UNSPECIFIED: 0,
+  GRANT_TYPE_SESSION_KEY: 1,
+  GRANT_TYPE_RECURRING_PULL: 2,
+  GRANT_TYPE_SPENDING_ALLOWANCE: 3,
+  GRANT_TYPE_SCHEDULED_ONESHOT: 4,
+  GRANT_TYPE_SIGN_IN: 5,
+};
+
+function grantTypeFilter(type?: GrantType): URLSearchParams | undefined {
+  const n = type ? GRANT_TYPE_NUMBER[type] : 0;
+  return n ? new URLSearchParams({ type: String(n) }) : undefined;
+}
+
 export async function getGrantsByGranter(granter: string, type?: GrantType): Promise<GrantsResponse> {
-  return get<GrantsResponse>(
-    `/sparkdream/session/v1/grants/by_granter/${granter}`,
-    type ? new URLSearchParams({ type }) : undefined
-  );
+  return get<GrantsResponse>(`/sparkdream/session/v1/grants/by_granter/${granter}`, grantTypeFilter(type));
 }
 
 // Grants held by a grantee
 export async function getGrantsByGrantee(grantee: string, type?: GrantType): Promise<GrantsResponse> {
-  return get<GrantsResponse>(
-    `/sparkdream/session/v1/grants/by_grantee/${grantee}`,
-    type ? new URLSearchParams({ type }) : undefined
-  );
+  return get<GrantsResponse>(`/sparkdream/session/v1/grants/by_grantee/${grantee}`, grantTypeFilter(type));
 }
 
 // PENDING session keys and sign-ins awaiting this grantee's acceptance

@@ -2,6 +2,7 @@
 // get the member's signed authorisation once per session, send the bytes.
 
 import type { StdSignature } from "@cosmjs/amino";
+import { EXTERNAL_DEFAULT, type ExternalPolicy } from "@/lib/mediaCache/policy";
 import { DEFAULT_ARWEAVE_GATEWAY } from "@/lib/storageRules";
 import { rememberUpload } from "./myUploads";
 import { AUTH_MAX_AGE_MS, uploadAuthMessage } from "./policy";
@@ -16,13 +17,15 @@ export interface UploadPolicy {
   arweave_gateway: string;
   /** False when the site's operator has switched permanent copies off. */
   permanent_copies: boolean;
+  /** How external images are shown, by kind of address (lib/mediaCache/policy.ts). */
+  external: ExternalPolicy;
   /** The server's clock (ms) when the policy was sent. */
   server_time?: number;
 }
 
 // Permanent copies default to on: a policy that can't be read must not hide
 // a chain feature, only this site's own uploads.
-const OFF: UploadPolicy = { enabled: false, max_bytes: 0, max_side: 0, copy_max_bytes: 0, arweave_gateway: DEFAULT_ARWEAVE_GATEWAY, permanent_copies: true };
+const OFF: UploadPolicy = { enabled: false, max_bytes: 0, max_side: 0, copy_max_bytes: 0, arweave_gateway: DEFAULT_ARWEAVE_GATEWAY, permanent_copies: true, external: EXTERNAL_DEFAULT };
 
 let policyCache: Promise<UploadPolicy> | null = null;
 // How far the server's clock is ahead of this browser's, in ms. The server
@@ -38,7 +41,7 @@ export function loadUploadPolicy(): Promise<UploadPolicy> {
       .then((r) => (r.ok ? (r.json() as Promise<UploadPolicy>) : Promise.reject(new Error("unavailable"))))
       .then((p) => {
         if (typeof p.server_time === "number" && Number.isFinite(p.server_time)) clockOffset = p.server_time - Date.now();
-        return { ...OFF, ...p };
+        return { ...OFF, ...p, external: { ...EXTERNAL_DEFAULT, ...(p.external || {}) } };
       })
       .catch(() => {
         policyCache = null;

@@ -30,6 +30,7 @@ import type {
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
 import { MintPolicyFields, mintPolicyStateFrom, mintPolicyToMsg, type MintPolicyState } from "./CreateClassForm";
 import CraftPanel from "./CraftPanel";
+import PermanentMedia from "./PermanentMedia";
 import RevealTools from "./RevealTools";
 import {
   ActionSection,
@@ -553,6 +554,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
             <FieldLabel label="Cover media SHA-256">
               <input value={edit.uriHash} onChange={(e) => setEdit({ ...edit, uriHash: e.target.value })} className={`${fieldCls} font-mono text-xs`} disabled={cls.metadata_frozen} />
             </FieldLabel>
+            <PermanentMedia onUse={(uri, uriHash) => setEdit({ ...edit, uri, uriHash })} disabled={cls.metadata_frozen} />
             <FieldLabel label="Token URI base">
               <input value={edit.tokenUriBase} onChange={(e) => setEdit({ ...edit, tokenUriBase: e.target.value })} className={fieldCls} disabled={cls.metadata_frozen} />
             </FieldLabel>
