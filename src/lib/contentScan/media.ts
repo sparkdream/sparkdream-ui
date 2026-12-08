@@ -216,6 +216,11 @@ export async function isPermanentCopy(uri: string, sha256: string): Promise<bool
   return copy !== null && copy === (await fetchTarget(uri));
 }
 
+/** Whether the chain records a permanent copy of the file with this hash (x/storage). */
+export async function hasPermanentCopy(sha256: string): Promise<boolean> {
+  return /^[0-9a-f]{64}$/.test(sha256) && (await permanentCopyTarget(sha256)) !== null;
+}
+
 /**
  * `fallback: false` skips the permanent-copy lookup, for a caller that
  * already tries the copy itself.
