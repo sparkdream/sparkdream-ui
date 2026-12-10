@@ -276,3 +276,16 @@ On-chain provenance for archived Spark Dream files. Each entry documents an arch
 | **SHA-256** | `0x73c9eb2ac3e9a031c61b965594db22a51ce4fd44ceced1fbd78f9b7422a21a06` |
 | **Arweave Wallet** | [4iFET0Ufm0X0805N4u5x7l9XaJHqnh946OgOS6SGx6Q](https://viewblock.io/arweave/address/4iFET0Ufm0X0805N4u5x7l9XaJHqnh946OgOS6SGx6Q) |
 | **Arweave Copy 1** | [3X06b-S_6i25KRHSRaeCzFf2sP0G-wy24Xtjyk7eMho](https://arweave.net/3X06b-S_6i25KRHSRaeCzFf2sP0G-wy24Xtjyk7eMho) |
+
+---
+
+## sparkdream-ui22.tgz
+
+| Field | Value |
+|---|---|
+| **Date** | 2026-12-10 02:07:27 UTC |
+| **Git Hash** | d03b505ef7f0174172f710879ae9ecb533b634d9 |
+| **Ethereum Tx** | [0x396b00bb2850b58fff567ebfc56f5e7e76cd9067b5a23481dfcbe2ca91d25c07](https://etherscan.io/tx/0x396b00bb2850b58fff567ebfc56f5e7e76cd9067b5a23481dfcbe2ca91d25c07) |
+| **SHA-256** | `0x6a7754d94e8a5ce7bd532d8732e004e81a4571f523eb1e8b6f0fef9cd0f4abb3` |
+| **Arweave Wallet** | [4iFET0Ufm0X0805N4u5x7l9XaJHqnh946OgOS6SGx6Q](https://viewblock.io/arweave/address/4iFET0Ufm0X0805N4u5x7l9XaJHqnh946OgOS6SGx6Q) |
+| **Arweave Copy 1** | [s_VGfAjFxBWvC4U8ptha6yRwZnffi0BEPfcCbQDgjD4](https://arweave.net/s_VGfAjFxBWvC4U8ptha6yRwZnffi0BEPfcCbQDgjD4) |
