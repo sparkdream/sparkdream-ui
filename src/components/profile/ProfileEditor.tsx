@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/contexts/WalletContext";
-import { useCardImage } from "@/hooks/useCardImage";
+import { useAvatarImage } from "@/hooks/useAvatarImage";
 import { useSessionPermits } from "@/hooks/useSessionPermits";
 import { useTxAction } from "@/hooks/useTxAction";
 import ActionBanner from "@/components/ActionBanner";
@@ -56,7 +56,7 @@ interface AvatarChoice {
   /** "<class_id>/<token_id>". */
   ref: string;
   label: string;
-  /** Unchecked media address; shown only through useCardImage. */
+  /** Unchecked media address; shown only through useAvatarImage. */
   uri: string;
 }
 
@@ -454,9 +454,9 @@ function Lost({ what }: { what: string }) {
   );
 }
 
-/** The chosen token's image, only once it may load (useCardImage). */
+/** The chosen token's image, only once it may load (useAvatarImage). */
 function AvatarPreview({ uri }: { uri: string }) {
-  const src = useCardImage(uri);
+  const src = useAvatarImage(uri);
   return (
     <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-zinc-800">
       {src ? (
