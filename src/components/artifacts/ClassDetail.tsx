@@ -13,7 +13,6 @@ import NumberInput from "@/components/NumberInput";
 import { ArtifactMsgTypeUrls } from "@/lib/tx";
 import {
   getArtifactClass,
-  getArtifactHideRecords,
   getArtifactParams,
   getArtifactPendingClassOwner,
   getArtifactPublicMintQuote,
@@ -26,7 +25,6 @@ import type {
   ArtifactClass,
   ArtifactParams,
   EditionView,
-  HideRecord,
   PendingClassOwner,
   PublicMintQuoteResponse,
   TokenView,
@@ -37,13 +35,13 @@ import type {
   MsgCancelClassOwner,
   MsgPublicMint,
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
-import ArtifactModeration from "./ArtifactModeration";
 import ClassManagePanel from "./ClassManagePanel";
 import CraftPanel from "./CraftPanel";
 import TokenGrid from "./TokenGrid";
 import { CollectionOffers } from "./TokenMarket";
 import {
   ArtifactMedia,
+  thumbUri,
   BackButton,
   ClassBadges,
   bpsToPercent,
@@ -52,7 +50,6 @@ import {
   formatSeconds,
   isEditionsClass,
   isHarbergerClass,
-  isHidden,
   isMarketable,
   isTransferable,
   txFailure,
@@ -77,12 +74,10 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
   const { pending, error: txError, clearError, run } = useTxAction();
 
   const [cls, setCls] = useState<ArtifactClass | null>(null);
-  const [withheld, setWithheld] = useState(false);
   const [tokens, setTokens] = useState<TokenView[]>([]);
   const [editions, setEditions] = useState<EditionView[]>([]);
   const [nextKey, setNextKey] = useState<string | null>(null);
   const [handover, setHandover] = useState<PendingClassOwner | null>(null);
-  const [hides, setHides] = useState<HideRecord[]>([]);
   const [params, setParams] = useState<ArtifactParams | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -92,7 +87,6 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
     try {
       const c = await getArtifactClass(classId);
       setCls(c.class.class);
-      setWithheld(!!c.class.withheld);
       if (isEditionsClass(c.class.class)) {
         const e = await listArtifactEditions(classId, { limit: TOKENS_PAGE });
         setEditions(e.editions || []);
@@ -105,7 +99,6 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
         setNextKey(t.pagination?.next_key || null);
       }
       getArtifactPendingClassOwner(classId).then(setHandover).catch(() => setHandover(null));
-      getArtifactHideRecords(classId).then(setHides).catch(() => setHides([]));
       getArtifactParams().then((r) => setParams(r.params)).catch(() => setParams(null));
     } catch (err) {
       setError(err);
@@ -158,7 +151,6 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
   const editionsModel = isEditionsClass(cls);
   const expiring = !!cls.expiry?.mode && cls.expiry.mode !== ExpiryMode.NONE;
   const revealKind = cls.reveal?.kind && cls.reveal.kind !== RevealKind.NONE ? cls.reveal.kind : null;
-  const hidden = withheld || isHidden(cls.status);
   const cap = cls.max_supply && cls.max_supply !== "0" ? cls.max_supply : null;
   const policy = cls.mint_policy;
 
@@ -186,15 +178,13 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
 
       <div className="sd-hull-tile rounded-xl p-5">
         <div className="flex flex-col gap-5 sm:flex-row">
-          {!hidden && (
-            <div className="sm:w-56 sm:shrink-0">
-              <ArtifactMedia key={cls.uri || ""} uri={cls.uri || ""} sha256={cls.uri_hash} />
-            </div>
-          )}
+          <div className="sm:w-56 sm:shrink-0">
+            <ArtifactMedia key={cls.uri || ""} uri={cls.uri || ""} sha256={cls.uri_hash} />
+          </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-xl font-bold text-white">{classTitle(cls, withheld)}</h2>
-              {cls.symbol && !withheld && <span className="font-mono text-sm text-zinc-400">{cls.symbol}</span>}
+              <h2 className="text-xl font-bold text-white">{classTitle(cls)}</h2>
+              {cls.symbol && <span className="font-mono text-sm text-zinc-400">{cls.symbol}</span>}
               <span className="font-mono text-sm text-zinc-600">#{cls.id}</span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
@@ -208,13 +198,9 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
               )}
             </div>
             <div className="mt-2">
-              <ClassBadges cls={cls} withheld={withheld} />
+              <ClassBadges cls={cls} />
             </div>
-            {hidden ? (
-              <p className="mt-3 text-sm italic text-zinc-500">This class&apos;s content is hidden by moderation. Tokens stay with their holders.</p>
-            ) : (
-              cls.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{cls.description}</p>
-            )}
+            {cls.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{cls.description}</p>}
             <p className="mt-2 text-[11px] text-zinc-600">
               Names and symbols aren&apos;t unique. Check the class number and owner before trusting a class.
             </p>
@@ -336,18 +322,9 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
         )}
 
         <ActionBanner message={txError} onDismiss={clearError} className="mt-3" />
-
-        <ArtifactModeration
-          kind="class"
-          classId={cls.id}
-          records={hides}
-          hidden={hidden}
-          appellant={cls.owner}
-          onChanged={load}
-        />
       </div>
 
-      {policy?.public_mint_enabled && !cls.minting_closed && !hidden && params?.public_mint_enabled !== false && (
+      {policy?.public_mint_enabled && !cls.minting_closed && params?.public_mint_enabled !== false && (
         <PublicMintCard cls={cls} displayDenom={config.displayDenom} denom={config.denom} onMinted={load} />
       )}
 
@@ -363,14 +340,12 @@ export default function ClassDetail({ classId, onBack, onSelectToken, onOpenEdit
         />
       )}
 
-      {!hidden && <CraftPanel cls={cls} params={params} mode="craft" onChanged={load} onOpenClass={onOpenClass} />}
-      {isMarketable(cls) && !hidden && <CollectionOffers cls={cls} params={params} onChanged={load} />}
+      <CraftPanel cls={cls} params={params} mode="craft" onChanged={load} onOpenClass={onOpenClass} />
+      {isMarketable(cls) && <CollectionOffers cls={cls} params={params} onChanged={load} />}
 
       {/* Swarm threads about this class; its owner pins. An edition has many
           holders and is discussed as its class. */}
-      {!hidden && (
-        <Discussions className="mt-4" subject={`artifact/class/${cls.id}`} managers={[cls.owner]} />
-      )}
+      <Discussions className="mt-4" subject={`artifact/class/${cls.id}`} managers={[cls.owner]} />
 
       {editionsModel ? (
         <>
@@ -514,7 +489,6 @@ function EditionList({
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       {editions.map((v) => {
         const e = v.edition;
-        const hidden = v.withheld || isHidden(e.status) || isHidden(v.class_status);
         const cap = e.max_supply && e.max_supply !== "0" ? e.max_supply : null;
         return (
           <button
@@ -522,16 +496,15 @@ function EditionList({
             onClick={() => onSelect(e.id)}
             className="sd-hull-tile interactive flex items-center gap-3 rounded-xl px-3 py-2.5 text-left"
           >
-            <ArtifactMedia uri="" size="sm" />
+            <ArtifactMedia uri={thumbUri(e.metadata?.uri)} size="sm" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium text-zinc-100">
-                  {hidden ? `Edition #${e.id}` : e.metadata?.name?.trim() || `Edition #${e.id}`}
+                  {e.metadata?.name?.trim() || `Edition #${e.id}`}
                 </span>
-                {(e.claim?.scope || e.claim?.initiative_id) && !hidden && (
+                {(e.claim?.scope || e.claim?.initiative_id) && (
                   <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">Impact</span>
                 )}
-                {hidden && <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-400">Hidden</span>}
               </div>
               <div className="truncate text-[11px] text-zinc-500">
                 <span className="font-mono">{e.class_id}/{e.id}</span> · {e.supply || "0"} unit{e.supply === "1" ? "" : "s"}

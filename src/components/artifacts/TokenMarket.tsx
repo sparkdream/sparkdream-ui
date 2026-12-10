@@ -108,7 +108,7 @@ export function TokenOffers({
   const maxDays = maxMarketDays(params);
   const lock = lockOf(t);
   const canAccept = isHolder && (lock === TokenLock.NONE || lock === TokenLock.LISTED) && marketOn;
-  const canOffer = !!address && !isHolder && marketOn && !view.withheld;
+  const canOffer = !!address && !isHolder && marketOn;
   const all = [...offers, ...collection].sort((a, b) => (BigInt(b.price?.amount || "0") > BigInt(a.price?.amount || "0") ? 1 : -1));
 
   const make = () => {
@@ -345,7 +345,7 @@ export function CollectionOffers({
                   >
                     {held.map((v) => (
                       <option key={v.token.id} value={v.token.id}>
-                        #{v.token.id} {tokenTitle(shownToken(v), v.withheld)}
+                        #{v.token.id} {tokenTitle(shownToken(v))}
                       </option>
                     ))}
                   </select>
@@ -466,7 +466,7 @@ export function TokenAuction({
 
   if (!a) {
     // Start an auction.
-    if (!isHolder || lockOf(t) !== TokenLock.NONE || !marketOn || view.withheld || view.expired) return null;
+    if (!isHolder || lockOf(t) !== TokenLock.NONE || !marketOn || view.expired) return null;
     if (t.redeemed_at && t.redeemed_at !== "0" && !cls.flags?.redeemed_transferable) return null;
     const start = () => {
       if (!address) return;

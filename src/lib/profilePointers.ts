@@ -7,7 +7,6 @@
 import { getProfile } from "./api";
 import { getArtifactClass, getArtifactToken } from "./artifactApi";
 import { isMissingEndpoint } from "./errors";
-import { ContentStatus } from "@/types/artifact";
 import type { ArtifactClass, TokenView } from "@/types/artifact";
 import type { ProfileResponse } from "@/types/season";
 
@@ -171,17 +170,7 @@ async function fetchAvatar(address: string): Promise<MemberAvatarInfo | null> {
   ]);
   const view = tokenRes.token;
   const cls = classRes?.class;
-  // The chain already stops resolving a hidden token; a withheld view has its
-  // metadata blanked, so there is nothing to show either way.
-  if (
-    !view?.token ||
-    view.withheld ||
-    cls?.withheld ||
-    view.token.status === ContentStatus.HIDDEN ||
-    view.class_status === ContentStatus.HIDDEN
-  ) {
-    return null;
-  }
+  if (!view?.token) return null;
   return { ...ref, name: tokenShownName(view), uri: tokenImageUri(view, cls?.class) };
 }
 

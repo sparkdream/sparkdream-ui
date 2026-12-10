@@ -12,12 +12,11 @@ import {
   getArtifactBalance,
   getArtifactClass,
   getArtifactEdition,
-  getArtifactHideRecords,
   listArtifactEditionHolders,
   listArtifactUnitListings,
 } from "@/lib/artifactApi";
 import { formatSpark, formatTime, timeRemaining } from "@/lib/utils";
-import type { ArtifactClass, BalanceView, EditionView, HideRecord, UnitListing } from "@/types/artifact";
+import type { ArtifactClass, BalanceView, EditionView, UnitListing } from "@/types/artifact";
 import type {
   MsgBurnUnits,
   MsgBuyUnits,
@@ -33,7 +32,6 @@ import type {
   MsgUpdateToken,
   MsgUpdateUnitListing,
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
-import ArtifactModeration from "./ArtifactModeration";
 import { maxMarketDays } from "./TokenMarket";
 import {
   ActionSection,
@@ -48,7 +46,6 @@ import {
   fieldCls,
   formatCoin,
   holderCanBurn,
-  isHidden,
   isTransferable,
   issuerCanRevoke,
   looksLikeAddress,
@@ -83,7 +80,6 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
   const [balance, setBalance] = useState<BalanceView | null>(null);
   const [holders, setHolders] = useState<BalanceView[]>([]);
   const [listings, setListings] = useState<UnitListing[]>([]);
-  const [hides, setHides] = useState<HideRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [open, setOpen] = useState<Section | null>(null);
@@ -101,8 +97,6 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
       listArtifactUnitListings(classId, editionId, { limit: "50" })
         .then((r) => setListings(r.listings || []))
         .catch(() => setListings([]));
-      // An edition's hides are recorded against (class, edition id).
-      getArtifactHideRecords(classId, editionId).then(setHides).catch(() => setHides([]));
       if (address) getArtifactBalance(classId, editionId, address).then(setBalance).catch(() => setBalance(null));
     } catch (err) {
       setLoadError(err);
@@ -149,8 +143,6 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
   }
 
   const e = view.edition;
-  const withheld = !!view.withheld;
-  const hidden = withheld || isHidden(e.status) || isHidden(view.class_status) || isHidden(cls.status);
   const isOwner = isMine(cls.owner);
   const isMinter = isOwner || (cls.minters || []).some((m) => isMine(m));
   const transferable = isTransferable(cls);
@@ -167,10 +159,9 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
   const eid = BigInt(editionId);
   const busy = pending !== null;
   const royaltyBps = Math.min(cls.royalty_bps ?? 0, params?.max_royalty_bps ?? cls.royalty_bps ?? 0);
-  const classHidden = isHidden(view.class_status) || isHidden(cls.status);
   // MsgUpdateToken on an EDITIONS class edits the edition (class owner only):
-  // the class must allow edits and neither it nor the edition be frozen or hidden.
-  const canEditMeta = isOwner && !!cls.flags?.token_metadata_mutable && !cls.metadata_frozen && !e.metadata_frozen && !hidden;
+  // the class must allow edits and neither it nor the edition be frozen.
+  const canEditMeta = isOwner && !!cls.flags?.token_metadata_mutable && !cls.metadata_frozen && !e.metadata_frozen;
   const done = () => setOpen(null);
 
   const parseQty = (s: string, max?: bigint): bigint | null => {
@@ -338,7 +329,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
     return send("freeze", { typeUrl: ArtifactMsgTypeUrls.FreezeTokenMetadata, value }, "Couldn't freeze the metadata");
   };
 
-  const title = withheld ? `Edition #${e.id}` : md?.name?.trim() || `Edition #${e.id}`;
+  const title = md?.name?.trim() || `Edition #${e.id}`;
 
   return (
     <div>
@@ -347,35 +338,26 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
       <div className="sd-hull-tile rounded-xl p-5">
         <div className="flex flex-col gap-5 sm:flex-row">
           <div className="sm:w-64 sm:shrink-0">
-            {withheld ? (
-              <div className="flex aspect-square w-full max-w-xs items-center justify-center rounded-xl bg-zinc-900/70 text-xs text-zinc-600">Withheld</div>
-            ) : (
-              <ArtifactMedia key={md?.uri || ""} uri={md?.uri || ""} sha256={md?.uri_hash} />
-            )}
+            <ArtifactMedia key={md?.uri || ""} uri={md?.uri || ""} sha256={md?.uri_hash} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-2">
               <h2 className="text-xl font-bold text-white">{title}</h2>
               <span className="font-mono text-sm text-zinc-500">{classId}/{editionId}</span>
-              {isCertificate && !withheld && (
+              {isCertificate && (
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">Impact certificate</span>
               )}
-              {hidden && <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-400">Hidden</span>}
               {e.metadata_frozen && cls.flags?.token_metadata_mutable && !cls.metadata_frozen && (
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">Frozen</span>
               )}
             </div>
             <button onClick={() => onOpenClass(classId)} className="mt-1 text-sm sd-artifact-link">
-              {classTitle(cls, isHidden(cls.status))} <span className="font-mono text-xs text-zinc-500">#{cls.id}</span>
+              {classTitle(cls)} <span className="font-mono text-xs text-zinc-500">#{cls.id}</span>
             </button>
             <div className="mt-2">
               <ClassBadges cls={cls} />
             </div>
-            {withheld ? (
-              <p className="mt-3 text-sm italic text-zinc-500">This edition&apos;s content is hidden by moderation. Units stay with their holders.</p>
-            ) : (
-              md?.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{md.description}</p>
-            )}
+            {md?.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{md.description}</p>}
             <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
               <div>
                 <dt className="text-xs text-zinc-500">Units</dt>
@@ -419,24 +401,14 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
           </div>
         </div>
 
-        {!withheld && md?.attributes && md.attributes.length > 0 && (
+        {md?.attributes && md.attributes.length > 0 && (
           <div className="mt-5">
             <h3 className="mb-2 text-xs font-medium text-zinc-500">Attributes</h3>
             <AttributeList attributes={md.attributes} />
           </div>
         )}
 
-        <ArtifactModeration
-          kind="edition"
-          classId={classId}
-          tokenId={editionId}
-          records={hides}
-          hidden={isHidden(e.status) || classHidden}
-          appellant={cls.owner}
-          onChanged={load}
-        />
-
-        {isCertificate && !withheld && claim && (
+        {isCertificate && claim && (
           <div className="mt-5 space-y-2 rounded-lg border border-emerald-800/40 bg-emerald-900/10 p-3 text-sm">
             <h3 className="text-xs font-medium text-emerald-300">Impact claim</h3>
             {claim.scope && <p className="whitespace-pre-wrap text-zinc-300">{claim.scope}</p>}
@@ -465,7 +437,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
       <ActionBanner message={error} onDismiss={clearError} className="mt-3" />
 
       {/* Listings */}
-      {(listings.length > 0 || (balance && transferable && marketOn && !hidden)) && (
+      {(listings.length > 0 || (balance && transferable && marketOn)) && (
         <div className="sd-hull-tile mt-4 space-y-2 rounded-xl p-4">
           <h3 className="text-sm font-semibold text-white">Units for sale</h3>
           <p className="text-xs text-zinc-500">
@@ -501,7 +473,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
                         {pending === `delist-${l.id}` ? "Delisting…" : "Delist"}
                       </button>
                     </>
-                  ) : address && marketOn && !hidden ? (
+                  ) : address && marketOn ? (
                     <>
                       <input
                         value={buyQty[l.id] ?? "1"}
@@ -539,7 +511,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
               </button>
             </div>
           )}
-          {free > BigInt(0) && transferable && !hidden && (
+          {free > BigInt(0) && transferable && (
             <ActionSection title="Send units" open={open === "send"} onToggle={() => toggle("send")}>
               <p className="text-xs text-zinc-500">Depending on the recipient&apos;s settings, the units may wait in their inbox until they accept.</p>
               <input value={recipient} onChange={(ev) => setRecipient(ev.target.value)} placeholder="Recipient address" className={`${fieldCls} font-mono text-xs`} />
@@ -549,7 +521,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
               </div>
             </ActionSection>
           )}
-          {(free > BigInt(0) || editing) && transferable && marketOn && !hidden && (
+          {(free > BigInt(0) || editing) && transferable && marketOn && (
             <ActionSection title={editing ? `Change listing #${editing}` : "Sell units"} open={open === "list"} onToggle={() => toggle("list")}>
               <div className="grid grid-cols-3 gap-2">
                 <FieldLabel label="Units">
@@ -590,7 +562,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
       )}
 
       {/* Retro funding */}
-      {address && !hidden && BigInt(e.supply || "0") > BigInt(0) && (
+      {address && BigInt(e.supply || "0") > BigInt(0) && (
         <div className="sd-hull-tile mt-4 space-y-2 rounded-xl p-4">
           <ActionSection title={isCertificate ? "Reward this work" : "Fund holders"} open={open === "fund"} onToggle={() => toggle("fund")}>
             <p className="text-xs text-zinc-500">
@@ -611,7 +583,7 @@ export default function EditionDetail({ classId, editionId, onBack, onOpenClass 
       {isMinter && (
         <div className="sd-hull-tile mt-4 space-y-2 rounded-xl p-4">
           <h3 className="text-sm font-semibold text-white">Issuer actions</h3>
-          {!cls.minting_closed && !hidden && (
+          {!cls.minting_closed && (
             <ActionSection title="Mint units" open={open === "mint"} onToggle={() => toggle("mint")}>
               <p className="text-xs text-zinc-500">
                 Each new holder&apos;s balance holds a {formatSpark(params?.token_deposit || "0")} {config.displayDenom} deposit from you,

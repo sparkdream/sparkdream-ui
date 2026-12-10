@@ -210,7 +210,7 @@ export default function HarbergerPanel({
         </Note>
       )}
 
-      {!isHolder && address && marketOn && !view.withheld && (
+      {!isHolder && address && marketOn && (
         quote?.for_sale ? (
           <button onClick={forceBuy} disabled={busy} className="sd-btn sd-btn-verdigris">
             {pending === "buy" ? "Buying…" : `Buy for ${formatSpark(quote.current_price || "0")} ${config.displayDenom}`}

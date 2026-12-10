@@ -65,8 +65,8 @@ export default function MarketList({ mode, search, sort, onSelectToken }: Props)
         setLabels((prev) => ({
           ...prev,
           [k]: {
-            token: t ? tokenTitle(shownToken(t.token), t.token.withheld) : `Token #${l.token_id}`,
-            cls: c ? classTitle(c.class.class, c.class.withheld) : `Class #${l.class_id}`,
+            token: t ? tokenTitle(shownToken(t.token)) : `Token #${l.token_id}`,
+            cls: c ? classTitle(c.class.class) : `Class #${l.class_id}`,
           },
         }));
       });

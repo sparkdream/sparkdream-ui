@@ -50,7 +50,7 @@ export default function RentalsView({ onSelectToken }: Props) {
       for (const x of refs) {
         const k = tokenRef(x.class_id, x.token_id);
         getArtifactToken(x.class_id, x.token_id)
-          .then((t) => setLabels((prev) => ({ ...prev, [k]: tokenTitle(shownToken(t.token), t.token.withheld) })))
+          .then((t) => setLabels((prev) => ({ ...prev, [k]: tokenTitle(shownToken(t.token)) })))
           .catch(() => {});
       }
     } catch (err) {

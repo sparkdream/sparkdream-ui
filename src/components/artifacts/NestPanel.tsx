@@ -29,7 +29,7 @@ async function loadTree(classId: string, tokenId: string, depth: number, budget:
     const t = await getArtifactToken(c.class_id, c.token_id).catch(() => null);
     out.push({
       ref: c,
-      label: t ? tokenTitle(shownToken(t.token), t.token.withheld) : `Token #${c.token_id}`,
+      label: t ? tokenTitle(shownToken(t.token)) : `Token #${c.token_id}`,
       children: await loadTree(c.class_id, c.token_id, depth + 1, budget),
     });
   }
@@ -94,7 +94,7 @@ export default function NestPanel({
     else setTree([]);
     if (parent) {
       getArtifactToken(parent.class_id, parent.token_id)
-        .then((r) => setParentLabel(tokenTitle(shownToken(r.token), r.token.withheld)))
+        .then((r) => setParentLabel(tokenTitle(shownToken(r.token))))
         .catch(() => setParentLabel(null));
     }
     if (isHolder && address && !harberger) {
@@ -157,7 +157,7 @@ export default function NestPanel({
 
   const option = (v: TokenView) => (
     <option key={tokenRef(v.token.class_id, v.token.id)} value={tokenRef(v.token.class_id, v.token.id)}>
-      {tokenTitle(shownToken(v), v.withheld)} ({tokenRef(v.token.class_id, v.token.id)})
+      {tokenTitle(shownToken(v))} ({tokenRef(v.token.class_id, v.token.id)})
     </option>
   );
 

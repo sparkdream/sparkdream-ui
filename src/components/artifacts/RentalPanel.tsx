@@ -26,7 +26,6 @@ import {
   formatCoin,
   formatSeconds,
   isHarbergerClass,
-  isHidden,
   isTransferable,
   lockOf,
   looksLikeAddress,
@@ -80,7 +79,7 @@ export default function RentalPanel({
 
   const lock = lockOf(t);
   const rentable =
-    isTransferable(cls) && !isHarbergerClass(cls) && !t.parent?.token_id && !view.withheld && !isHidden(t.status) && !isHidden(cls.status);
+    isTransferable(cls) && !isHarbergerClass(cls) && !t.parent?.token_id;
   const maxRentalDays = params?.max_rental_duration ? Number(params.max_rental_duration) / 86400 : 90;
   const maxOfferDays = params?.max_listing_duration ? Number(params.max_listing_duration) / 86400 : 30;
   const busy = pending !== null;

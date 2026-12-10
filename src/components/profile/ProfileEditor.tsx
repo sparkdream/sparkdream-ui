@@ -26,7 +26,7 @@ import {
   tokenShownName,
 } from "@/lib/profilePointers";
 import { SeasonMsgTypeUrls } from "@/lib/tx";
-import { ContentStatus, TokenModel } from "@/types/artifact";
+import { TokenModel } from "@/types/artifact";
 import type { ArtifactClass, TokenView } from "@/types/artifact";
 import { PostStatus } from "@/types/blog";
 import type { Post } from "@/types/blog";
@@ -103,27 +103,26 @@ async function loadTokens(address: string): Promise<AvatarChoice[]> {
     return { rows: res.tokens || [], next: res.pagination?.next_key };
   });
   const classIds = Array.from(new Set(views.map((v) => v.token.class_id)));
-  const classes = new Map<string, { cls: ArtifactClass; withheld: boolean }>();
+  const classes = new Map<string, ArtifactClass>();
   await Promise.all(
     classIds.map((id) =>
       getArtifactClass(id)
-        .then((r) => classes.set(id, { cls: r.class.class, withheld: !!r.class.withheld }))
+        .then((r) => classes.set(id, r.class.class))
         .catch(() => {})
     )
   );
   const out: AvatarChoice[] = [];
   for (const v of views) {
-    const c = classes.get(v.token.class_id);
-    if (!c || c.withheld || c.cls.status === ContentStatus.HIDDEN) continue;
+    const cls = classes.get(v.token.class_id);
+    if (!cls) continue;
     // TOKEN_MODEL_UNIQUE is the proto zero value, so the LCD may omit it.
-    if (c.cls.token_model === TokenModel.EDITIONS) continue;
-    if (v.withheld || v.token.status === ContentStatus.HIDDEN || v.class_status === ContentStatus.HIDDEN) continue;
+    if (cls.token_model === TokenModel.EDITIONS) continue;
     const ref = `${v.token.class_id}/${v.token.id}`;
-    const className = c.cls.name?.trim() || `Class #${c.cls.id}`;
+    const className = cls.name?.trim() || `Class #${cls.id}`;
     out.push({
       ref,
       label: `${tokenShownName(v) || `Token #${v.token.id}`} · ${className} (${ref})`,
-      uri: tokenImageUri(v, c.cls),
+      uri: tokenImageUri(v, cls),
     });
   }
   return out;

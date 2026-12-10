@@ -30,9 +30,11 @@ import type {
   UnitListingsResponse,
   ClassResponse,
   ClassesResponse,
-  HideRecord,
-  HideRecordsByTargetResponse,
   InboxResponse,
+  Inscription,
+  InscriptionBodyResponse,
+  InscriptionResponse,
+  InscriptionsResponse,
   Listing,
   ListingsResponse,
   OutboxResponse,
@@ -216,23 +218,7 @@ export async function getArtifactPendingClassOwner(classId: string): Promise<Pen
   }
 }
 
-/** Every hide record on a class (tokenId "0") or a token, oldest first. */
-export async function getArtifactHideRecords(classId: string, tokenId = "0"): Promise<HideRecord[]> {
-  try {
-    const res = await cachedFetch(
-      `${PREFIX}hide_records|${classId}|${tokenId}`,
-      () =>
-        lcdGet<HideRecordsByTargetResponse>(
-          `/sparkdream/artifact/v1/hide_records_by_target/${classId}/${tokenId}`
-        ),
-      TTL
-    );
-    return res.records || [];
-  } catch (err) {
-    if (isMissingEndpoint(err)) return [];
-    throw err;
-  }
-}
+
 
 export function getArtifactPublicMintQuote(
   classId: string,
@@ -471,4 +457,58 @@ export function listArtifactAuctionsBySeller(seller: string, p?: PaginationReque
 export async function getArtifactNextClassId(): Promise<string> {
   const res = await lcdGet<{ next_class_id?: string }>("/sparkdream/artifact/v1/next_class_id");
   return res.next_class_id || "1";
+}
+
+// ---- Inscriptions ---------------------------------------------------------
+
+/** One inscription record, or null when there is none with that id. */
+export function getInscription(id: string): Promise<Inscription | null> {
+  return cachedFetch(
+    `${PREFIX}inscription|${id}`,
+    async () => {
+      try {
+        return (await lcdGet<InscriptionResponse>(`/sparkdream/artifact/v1/inscription/${id}`)).inscription ?? null;
+      } catch (err) {
+        if (isMissingEndpoint(err)) return null;
+        throw err;
+      }
+    },
+    TTL
+  );
+}
+
+/** The inscription holding a file with this SHA-256 (lowercase hex), or null. */
+export async function getInscriptionByHash(hash: string): Promise<Inscription | null> {
+  try {
+    return (await lcdGet<InscriptionResponse>(`/sparkdream/artifact/v1/inscription_by_hash/${hash}`)).inscription ?? null;
+  } catch (err) {
+    if (isMissingEndpoint(err)) return null;
+    throw err;
+  }
+}
+
+/** The file itself. Not cached here: lib/inscription.ts keeps the verified bytes. */
+export function getInscriptionBody(id: string): Promise<InscriptionBodyResponse> {
+  return lcdGet<InscriptionBodyResponse>(`/sparkdream/artifact/v1/inscription_body/${id}`);
+}
+
+export function listInscriptionsByInscriber(inscriber: string, p?: PaginationRequest): Promise<InscriptionsResponse> {
+  return cachedFetch(
+    `${PREFIX}inscriptions_by_inscriber|${inscriber}|${pageKey(p)}`,
+    () =>
+      lcdGet<InscriptionsResponse>(
+        `/sparkdream/artifact/v1/inscriptions_by_inscriber/${inscriber}`,
+        paginationParams(p)
+      ),
+    TTL
+  );
+}
+
+/** Every inscription. */
+export function listInscriptions(p?: PaginationRequest): Promise<InscriptionsResponse> {
+  return cachedFetch(
+    `${PREFIX}inscriptions|${pageKey(p)}`,
+    () => lcdGet<InscriptionsResponse>("/sparkdream/artifact/v1/inscriptions", paginationParams(p)),
+    TTL
+  );
 }

@@ -283,6 +283,7 @@ export const SESSION_FORBIDDEN_TYPES: ReadonlySet<string> = new Set<string>([
   ...Object.values(RepNonDelegableMsgTypeUrls),
   ...Object.values(VaultMsgTypeUrls),
   ...Object.values(StorageMsgTypeUrls),
+  "/sparkdream.artifact.v1.MsgInscribe",
 ]);
 
 // x/service operator lifecycle message type URLs. Each is signed by the
@@ -550,9 +551,6 @@ export const ArtifactMsgTypeUrls = {
   UpdateListing: "/sparkdream.artifact.v1.MsgUpdateListing",
   Delist: "/sparkdream.artifact.v1.MsgDelist",
   Buy: "/sparkdream.artifact.v1.MsgBuy",
-  HideContent: "/sparkdream.artifact.v1.MsgHideContent",
-  UnhideContent: "/sparkdream.artifact.v1.MsgUnhideContent",
-  AppealHide: "/sparkdream.artifact.v1.MsgAppealHide",
   UpdateParams: "/sparkdream.artifact.v1.MsgUpdateParams",
   UpdateOperationalParams: "/sparkdream.artifact.v1.MsgUpdateOperationalParams",
   // Issuing: batch issue, expiry, tickets, royalty lock, reveals, media versions.
@@ -598,6 +596,8 @@ export const ArtifactMsgTypeUrls = {
   Bid: "/sparkdream.artifact.v1.MsgBid",
   SettleAuction: "/sparkdream.artifact.v1.MsgSettleAuction",
   CancelAuction: "/sparkdream.artifact.v1.MsgCancelAuction",
+  // Inscriptions (images stored on chain). Never session-delegable.
+  Inscribe: "/sparkdream.artifact.v1.MsgInscribe",
 } as const;
 
 // Build a blog message for signing.

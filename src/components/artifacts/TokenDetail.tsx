@@ -12,7 +12,6 @@ import ErrorState from "@/components/ErrorState";
 import { ArtifactMsgTypeUrls } from "@/lib/tx";
 import {
   getArtifactClass,
-  getArtifactHideRecords,
   getArtifactParams,
   getArtifactToken,
   invalidateArtifacts,
@@ -25,7 +24,6 @@ import {
   type ArtifactClass,
   type ArtifactParams,
   type Auction,
-  type HideRecord,
   type Listing,
   type TokenView,
 } from "@/types/artifact";
@@ -43,7 +41,6 @@ import type {
   MsgUpdateListing,
   MsgUpdateToken,
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
-import ArtifactModeration from "./ArtifactModeration";
 import HarbergerPanel from "./HarbergerPanel";
 import MediaVersions from "./MediaVersions";
 import NestPanel from "./NestPanel";
@@ -67,7 +64,6 @@ import {
   formatSeconds,
   holderCanBurn,
   isHarbergerClass,
-  isHidden,
   isMarketable,
   isTransferable,
   issuerCanRevoke,
@@ -109,7 +105,6 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
   const [listing, setListing] = useState<Listing | null>(null);
   const [auction, setAuction] = useState<Auction | null>(null);
   const [cls, setCls] = useState<ArtifactClass | null>(null);
-  const [hides, setHides] = useState<HideRecord[]>([]);
   const [params, setParams] = useState<ArtifactParams | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -132,7 +127,6 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
       setAuction(t.auction && t.auction.seller ? t.auction : null);
       setCls(c.class.class);
       setMeta(null);
-      getArtifactHideRecords(classId, tokenId).then(setHides).catch(() => setHides([]));
       getArtifactParams().then((r) => setParams(r.params)).catch(() => setParams(null));
     } catch (err) {
       setError(err);
@@ -164,9 +158,6 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
   }
 
   const t = view.token;
-  const withheld = !!view.withheld;
-  const tokenHidden = isHidden(t.status);
-  const classHidden = isHidden(view.class_status) || isHidden(cls.status);
   const lock = lockOf(t);
   const isHolder = isMine(t.owner);
   const isClassOwner = isMine(cls.owner);
@@ -183,7 +174,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
   const refs = [{ classId: classIdN, tokenId: tokenIdN }];
   const busy = pending !== null;
   const canEditMeta =
-    isClassOwner && !!cls.flags?.token_metadata_mutable && !cls.metadata_frozen && !t.metadata_frozen && !tokenHidden && !classHidden;
+    isClassOwner && !!cls.flags?.token_metadata_mutable && !cls.metadata_frozen && !t.metadata_frozen;
 
   const send = (key: string, typeUrl: string, value: unknown, fail: string, after?: () => void) =>
     run(key, async () => {
@@ -330,47 +321,34 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
       <div className="sd-hull-tile rounded-xl p-5">
         <div className="flex flex-col gap-5 sm:flex-row">
           <div className="sm:w-64 sm:shrink-0">
-            {withheld ? (
-              <div className="flex aspect-square w-full max-w-xs items-center justify-center rounded-xl bg-zinc-900/70 text-xs text-zinc-600">
-                Withheld
-              </div>
-            ) : (
-              <ArtifactMedia
-                key={tokenMediaUri(shown, cls)}
-                uri={tokenMediaUri(shown, cls)}
-                sha256={shown.metadata?.uri?.trim() ? shown.metadata.uri_hash : undefined}
-              />
-            )}
+            <ArtifactMedia
+              key={tokenMediaUri(shown, cls)}
+              uri={tokenMediaUri(shown, cls)}
+              sha256={shown.metadata?.uri?.trim() ? shown.metadata.uri_hash : undefined}
+            />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-xl font-bold text-white">{tokenTitle(shown, withheld)}</h2>
+              <h2 className="text-xl font-bold text-white">{tokenTitle(shown)}</h2>
               <span className="font-mono text-sm text-zinc-500">{tokenRef(classId, tokenId)}</span>
               <LockBadge lock={lock} />
               <TokenStateBadges view={view} />
-              {(tokenHidden || classHidden) && (
-                <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-400">Hidden</span>
-              )}
               {t.metadata_frozen && cls.flags?.token_metadata_mutable && !cls.metadata_frozen && (
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">Frozen</span>
               )}
             </div>
             <button onClick={() => onOpenClass(classId)} className="mt-1 text-sm sd-artifact-link">
-              {classTitle(cls, isHidden(cls.status))} <span className="font-mono text-xs text-zinc-500">#{cls.id}</span>
+              {classTitle(cls)} <span className="font-mono text-xs text-zinc-500">#{cls.id}</span>
             </button>
             <div className="mt-2">
               <ClassBadges cls={cls} />
             </div>
 
-            {withheld ? (
-              <p className="mt-3 text-sm italic text-zinc-500">This token&apos;s content is hidden by moderation. It still belongs to its holder.</p>
-            ) : (
-              md?.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{md.description}</p>
-            )}
-            {!withheld && view.display_source && DISPLAY_SOURCE_NOTE[view.display_source] && (
+            {md?.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{md.description}</p>}
+            {view.display_source && DISPLAY_SOURCE_NOTE[view.display_source] && (
               <p className="mt-2 text-xs text-zinc-500">{DISPLAY_SOURCE_NOTE[view.display_source]}</p>
             )}
-            {!withheld && view.render_error && (
+            {view.render_error && (
               <p className="mt-1 text-xs text-amber-300">The renderer failed, so the stored metadata is shown.</p>
             )}
 
@@ -417,7 +395,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
                   <dd className="text-xs text-zinc-200"><CopyableAddress address={view.user} resolveName /></dd>
                 </div>
               )}
-              {!withheld && view.seed && (
+              {view.seed && (
                 <div className="col-span-2">
                   <dt className="text-xs text-zinc-500">Seed</dt>
                   <dd className="break-all font-mono text-[11px] text-zinc-400">{view.seed}</dd>
@@ -433,7 +411,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
           </div>
         </div>
 
-        {!withheld && md?.attributes && md.attributes.length > 0 && (
+        {md?.attributes && md.attributes.length > 0 && (
           <div className="mt-5">
             <h3 className="mb-2 text-xs font-medium text-zinc-500">Attributes</h3>
             <AttributeList attributes={md.attributes} />
@@ -443,16 +421,6 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
         <p className="mt-5 text-xs text-zinc-500">
           Holding this token doesn&apos;t grant copyright. Its media and metadata are public domain (CC0), so anyone may copy, print or remix them.
         </p>
-
-        <ArtifactModeration
-          kind="token"
-          classId={classId}
-          tokenId={tokenId}
-          records={hides}
-          hidden={tokenHidden || classHidden}
-          appellant={t.owner}
-          onChanged={load}
-        />
       </div>
 
       {listing && (
@@ -470,7 +438,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
           {address && !isHolder && (
             <button
               onClick={buy}
-              disabled={busy || !marketOn || tokenHidden || classHidden}
+              disabled={busy || !marketOn}
               className="sd-btn sd-btn-verdigris"
               title={!marketOn ? "The market is turned off right now" : undefined}
             >
@@ -492,13 +460,11 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
 
       {/* Swarm threads about this token. The right to pin follows the token:
           it belongs to the current holder. */}
-      {!tokenHidden && !classHidden && (
-        <Discussions
-          className="mt-4"
-          subject={`artifact/token/${classId}/${tokenId}`}
-          managers={[t.owner]}
-        />
-      )}
+      <Discussions
+        className="mt-4"
+        subject={`artifact/token/${classId}/${tokenId}`}
+        managers={[t.owner]}
+      />
 
       {(isHolder || isMinter) && (expiring || (cls.flags?.redeemable && !redeemed && isMinter)) && (
         <div className="sd-hull-tile mt-4 space-y-2 rounded-xl p-4">
@@ -513,7 +479,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
                     ? `It costs ${formatCoin(renewalPrice, config.displayDenom)}.`
                     : "It's free."}
               </span>
-              <button onClick={renew} disabled={busy || tokenHidden || classHidden} className="sd-btn sd-btn-verdigris">
+              <button onClick={renew} disabled={busy} className="sd-btn sd-btn-verdigris">
                 {pending === "renew" ? "Renewing…" : "Renew"}
               </button>
             </div>
@@ -523,7 +489,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
               <span>Mark this ticket used. The holder keeps the token.</span>
               <button
                 onClick={redeem}
-                disabled={busy || !!view.expired || lock === TokenLock.PENDING_TRANSFER || tokenHidden || classHidden}
+                disabled={busy || !!view.expired || lock === TokenLock.PENDING_TRANSFER}
                 className="sd-btn sd-btn-secondary"
               >
                 {pending === "redeem" ? "Redeeming…" : "Redeem"}
@@ -562,7 +528,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
             </ActionSection>
           )}
 
-          {isHolder && transferable && !harberger && (lock === TokenLock.NONE || lock === TokenLock.LISTED) && marketOn && !tokenHidden && !classHidden && (
+          {isHolder && transferable && !harberger && (lock === TokenLock.NONE || lock === TokenLock.LISTED) && marketOn && (
             <ActionSection
               title={lock === TokenLock.LISTED ? "Change listing" : "Sell"}
               open={open === "list"}
@@ -593,7 +559,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
             </ActionSection>
           )}
 
-          {isHolder && lock === TokenLock.LISTED && (!marketOn || tokenHidden || classHidden) && (
+          {isHolder && lock === TokenLock.LISTED && !marketOn && (
             <button onClick={delist} disabled={busy} className="sd-btn sd-btn-secondary">
               {pending === "delist" ? "Delisting…" : "Delist"}
             </button>
@@ -656,9 +622,7 @@ export default function TokenDetail({ classId, tokenId, onBack, onOpenClass, onO
         </div>
       )}
 
-      {!withheld && (
-        <MediaVersions cls={cls} view={view} params={params} isHolder={isHolder} isClassOwner={isClassOwner} onChanged={load} />
-      )}
+      <MediaVersions view={view} params={params} isHolder={isHolder} isClassOwner={isClassOwner} onChanged={load} />
       {transferable && !harberger && <RentalPanel cls={cls} view={view} params={params} isHolder={isHolder} onChanged={load} />}
       <NestPanel cls={cls} view={view} params={params} isHolder={isHolder} onChanged={load} onOpenToken={onOpenToken} />
     </div>

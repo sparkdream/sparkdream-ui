@@ -19,6 +19,7 @@ import ClassDetail from "@/components/artifacts/ClassDetail";
 import CreateClassForm from "@/components/artifacts/CreateClassForm";
 import EditionDetail from "@/components/artifacts/EditionDetail";
 import InboxPanel from "@/components/artifacts/InboxPanel";
+import InscriptionsView from "@/components/artifacts/InscriptionsView";
 import MarketList from "@/components/artifacts/MarketList";
 import MyTokens from "@/components/artifacts/MyTokens";
 import OffersView from "@/components/artifacts/OffersView";
@@ -35,10 +36,11 @@ type View =
   | "offers"
   | "rentals"
   | "inbox"
+  | "inscriptions"
   | "my-classes"
   | "create"
   | "redeem";
-const VIEWS: View[] = ["browse", "market", "auctions", "my-listings", "mine", "offers", "rentals", "inbox", "my-classes", "create", "redeem"];
+const VIEWS: View[] = ["browse", "market", "auctions", "my-listings", "mine", "offers", "rentals", "inbox", "inscriptions", "my-classes", "create", "redeem"];
 
 // What the URL can address: a list view, a class (?class=3), a token
 // (?token=3/7) or an edition (?edition=3/2). The door scanner is
@@ -181,11 +183,12 @@ function ArtifactsPageInner() {
         {item("my-listings", "My listings", "M7 7h10M7 12h10M7 17h6")}
         {item("offers", "Offers", "M12 3v18M7 8l5-5 5 5M5 21h14")}
         {item("rentals", "Rentals", "M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z")}
+        {item("inscriptions", "Inscriptions", "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15 9.5h.01")}
       </SidebarSection>
     </>
   );
 
-  const listView = !detail && !["create", "inbox", "redeem", "offers", "rentals"].includes(route.view);
+  const listView = !detail && !["create", "inbox", "inscriptions", "redeem", "offers", "rentals"].includes(route.view);
   const toolbar = listView ? (
     <ContentToolbar
       segments={
@@ -293,6 +296,9 @@ function ArtifactsPageInner() {
         body = connected
           ? <InboxPanel onSelectClass={openClass} onSelectToken={openToken} />
           : needWallet("Connect your wallet to see your inbox.");
+        break;
+      case "inscriptions":
+        body = connected ? <InscriptionsView /> : needWallet("Connect your wallet to see your inscriptions.");
         break;
       case "create":
         body = connected

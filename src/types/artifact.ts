@@ -13,12 +13,6 @@ export interface Coin {
 
 // ---- Enums (string names as served by the LCD) ----------------------------
 
-export const ContentStatus = {
-  UNSPECIFIED: "CONTENT_STATUS_UNSPECIFIED",
-  ACTIVE: "CONTENT_STATUS_ACTIVE",
-  HIDDEN: "CONTENT_STATUS_HIDDEN",
-} as const;
-
 export const TokenLock = {
   NONE: "TOKEN_LOCK_NONE",
   LISTED: "TOKEN_LOCK_LISTED",
@@ -47,24 +41,6 @@ export const InboxKind = {
 export function isUnitInboxKind(kind?: string): boolean {
   return kind === InboxKind.UNIT_TRANSFER || kind === InboxKind.UNIT_MINT;
 }
-
-export const HideTargetKind = {
-  UNSPECIFIED: "HIDE_TARGET_KIND_UNSPECIFIED",
-  CLASS: "HIDE_TARGET_KIND_CLASS",
-  TOKEN: "HIDE_TARGET_KIND_TOKEN",
-  EDITION: "HIDE_TARGET_KIND_EDITION",
-} as const;
-
-export const HideOutcome = {
-  UNSPECIFIED: "HIDE_OUTCOME_UNSPECIFIED",
-  PENDING: "HIDE_OUTCOME_PENDING",
-  UNHIDDEN: "HIDE_OUTCOME_UNHIDDEN",
-  OVERTURNED: "HIDE_OUTCOME_OVERTURNED",
-  UPHELD: "HIDE_OUTCOME_UPHELD",
-  EXPIRED: "HIDE_OUTCOME_EXPIRED",
-  APPEAL_TIMEOUT: "HIDE_OUTCOME_APPEAL_TIMEOUT",
-  TARGET_BURNED: "HIDE_OUTCOME_TARGET_BURNED",
-} as const;
 
 // The zero value is HOLDER, so a class that never set it may omit the field.
 export const BurnAuthorization = {
@@ -124,16 +100,7 @@ export const RECEIVE_POLICY_LABELS: Record<string, string> = {
   [ReceivePolicy.INBOX]: "Inbox",
 };
 
-export const HIDE_OUTCOME_LABELS: Record<string, string> = {
-  [HideOutcome.UNSPECIFIED]: "Unknown",
-  [HideOutcome.PENDING]: "Hidden",
-  [HideOutcome.UNHIDDEN]: "Unhidden",
-  [HideOutcome.OVERTURNED]: "Overturned on appeal",
-  [HideOutcome.UPHELD]: "Upheld on appeal",
-  [HideOutcome.EXPIRED]: "Expired, content removed",
-  [HideOutcome.APPEAL_TIMEOUT]: "Appeal timed out, restored",
-  [HideOutcome.TARGET_BURNED]: "Token burned",
-};
+
 
 export const BURN_AUTHORIZATION_LABELS: Record<string, string> = {
   [BurnAuthorization.HOLDER]: "Holder",
@@ -233,7 +200,6 @@ export interface ArtifactClass {
   payout_address?: string;
   royalty_bps?: number;
   royalty_recipients?: RoyaltyShare[];
-  status?: string;
   media_flags?: number;
   media_rules_version?: number;
   /** Unix seconds. */
@@ -277,7 +243,6 @@ export interface Token {
   /** Set when a session key paid the deposit: the granter that paid it gets
    *  the refund instead of the holder or burner (chain v1.0.57). */
   deposit_payer?: string;
-  status?: string;
   media_flags?: number;
   media_rules_version?: number;
   /** Unix seconds. */
@@ -378,7 +343,6 @@ export interface Edition {
   supply?: string;
   burned?: string;
   reserved?: string;
-  status?: string;
   media_flags?: number;
   media_rules_version?: number;
   created_at?: string;
@@ -476,39 +440,15 @@ export interface PendingClassOwner {
   expires_at?: string;
 }
 
-export interface HideRecord {
-  id: string;
-  target_kind?: string;
-  class_id: string;
-  token_id?: string;
-  /** "" for a council hide. */
-  sentinel?: string;
-  committed_amount?: string;
-  reason?: string;
-  reason_text?: string;
-  /** Block height. */
-  hidden_at?: string;
-  /** Block height. */
-  appeal_deadline?: string;
-  appellant?: string;
-  appealed?: boolean;
-  appeal_id?: string;
-  outcome?: string;
-}
-
 // ---- Query views ----------------------------------------------------------
 
 export interface ClassView {
   class: ArtifactClass;
-  /** True when the class is hidden and its content fields were blanked. */
-  withheld?: boolean;
 }
 
 export interface TokenView {
   token: Token;
-  withheld?: boolean;
   metadata_hash?: string;
-  class_status?: string;
   /** What to show: schedule stage, accepted media version, renderer output, or the stored metadata. */
   displayed_metadata?: TokenMetadata;
   /** "stored" | "schedule" | "media_version" | "renderer" | "unrevealed". */
@@ -528,9 +468,7 @@ export interface TokenView {
 
 export interface EditionView {
   edition: Edition;
-  withheld?: boolean;
   metadata_hash?: string;
-  class_status?: string;
 }
 
 export interface BalanceView {
@@ -551,7 +489,6 @@ export interface InboxItem {
   expires_at?: string;
   metadata?: TokenMetadata;
   metadata_hash?: string;
-  withheld?: boolean;
   /** Unit items: the edition's class (class_id is 0). */
   unit_class_id?: string;
   edition_id?: string;
@@ -586,10 +523,6 @@ export interface ArtifactParams {
   max_expirations_per_block?: number;
   market_enabled?: boolean;
   public_mint_enabled?: boolean;
-  max_hides_per_sentinel_per_day?: number;
-  sentinel_unhide_window_blocks?: string;
-  hide_expiry_blocks?: string;
-  sentinel_hide_commit_dream?: string;
   max_issue_batch_size?: number;
   max_schedule_stages?: number;
   max_media_proposals_per_token?: number;
@@ -603,6 +536,54 @@ export interface ArtifactParams {
   max_offers_per_bidder?: number;
   /** Seconds a late bid extends an auction by. */
   auction_extension?: string;
+  /** Trust level (0-4) a member needs to inscribe an image. */
+  inscription_min_trust_level?: number;
+  max_inscription_bytes?: number;
+  max_inscriptions_per_day?: number;
+  /** Burned per byte of an inscribed file, in the bond denom's base unit. */
+  inscription_fee_per_byte?: string;
+  inscriptions_enabled?: boolean;
+}
+
+// ---- Inscriptions ---------------------------------------------------------
+
+/**
+ * An image stored on chain. Immutable and ownerless: nobody edits, moves or
+ * deletes one. A class, token or edition shows it with the uri
+ * "inscription:<id>".
+ */
+export interface Inscription {
+  id: string;
+  inscriber: string;
+  /** "image/png" or "image/jpeg". */
+  content_type: string;
+  /** Lowercase hex SHA-256 of the file. */
+  hash: string;
+  byte_size?: string;
+  /** What was burned to inscribe it, base units. */
+  fee?: string;
+  /** Block height. */
+  created_at?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface InscriptionResponse {
+  inscription: Inscription;
+}
+
+export interface InscriptionsResponse {
+  inscriptions: Inscription[];
+  pagination?: Pagination;
+}
+
+export interface InscriptionBodyResponse {
+  /** Base64 of the file; empty when withheld. */
+  data?: string;
+  content_type?: string;
+  hash?: string;
+  /** This node's operator declines to serve the bytes (a node-local list, not a chain state). */
+  withheld?: boolean;
 }
 
 // ---- Responses ------------------------------------------------------------
@@ -668,14 +649,6 @@ export interface ReceivePolicyResponse {
 
 export interface PendingClassOwnerResponse {
   pending: PendingClassOwner;
-}
-
-export interface HideRecordResponse {
-  record: HideRecord;
-}
-
-export interface HideRecordsByTargetResponse {
-  records: HideRecord[];
 }
 
 export interface PublicMintQuoteResponse {

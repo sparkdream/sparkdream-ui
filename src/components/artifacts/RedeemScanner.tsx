@@ -17,7 +17,6 @@ import {
   Note,
   classTitle,
   fieldCls,
-  isHidden,
   lockOf,
   parseIdList,
   shownToken,
@@ -34,7 +33,7 @@ interface Props {
   onPickClass: (classId: string) => void;
 }
 
-type Status = "checking" | "valid" | "redeemed" | "expired" | "pending" | "hidden" | "missing" | "error" | "done";
+type Status = "checking" | "valid" | "redeemed" | "expired" | "pending" | "missing" | "error" | "done";
 
 interface Ticket {
   id: string;
@@ -51,7 +50,6 @@ const STATUS: Record<Status, { label: string; tone: string }> = {
   redeemed: { label: "Already redeemed", tone: "text-red-400" },
   expired: { label: "Expired", tone: "text-red-400" },
   pending: { label: "Waiting in an inbox", tone: "text-amber-300" },
-  hidden: { label: "Hidden by moderation", tone: "text-red-400" },
   missing: { label: "No such token", tone: "text-red-400" },
   error: { label: "Couldn't check", tone: "text-amber-300" },
 };
@@ -94,7 +92,7 @@ function PickClass({ onBack, onPick: go }: { onBack: () => void; onPick: (classI
         <p className="text-sm text-zinc-400">Pick a redeemable class you own or mint for.</p>
         {classes.map((c) => (
           <button key={c.class.id} onClick={() => go(c.class.id)} className="sd-hull-tile interactive block w-full rounded-lg px-3 py-2 text-left text-sm text-zinc-200">
-            {classTitle(c.class, c.withheld)} <span className="font-mono text-xs text-zinc-500">#{c.class.id}</span>
+            {classTitle(c.class)} <span className="font-mono text-xs text-zinc-500">#{c.class.id}</span>
           </button>
         ))}
         <div className="flex gap-2">
@@ -130,10 +128,9 @@ function Scanner({ classId, onBack, onOpenToken }: { classId: string; onBack: ()
       try {
         const r = await getArtifactToken(classId, id);
         const t = r.token.token;
-        const base = { id, title: tokenTitle(shownToken(r.token), r.token.withheld), holder: t.owner, redeemedAt: t.redeemed_at };
+        const base = { id, title: tokenTitle(shownToken(r.token)), holder: t.owner, redeemedAt: t.redeemed_at };
         if (t.redeemed_at && t.redeemed_at !== "0") return { ...base, status: "redeemed" };
         if (r.token.expired) return { ...base, status: "expired" };
-        if (r.token.withheld || isHidden(t.status) || isHidden(r.token.class_status)) return { ...base, status: "hidden" };
         if (lockOf(t) === TokenLock.PENDING_TRANSFER) return { ...base, status: "pending" };
         return { ...base, status: "valid" };
       } catch (err) {

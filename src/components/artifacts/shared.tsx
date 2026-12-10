@@ -11,7 +11,6 @@ import { arweaveId, isFetchableUri, isPermanentCopy } from "@/lib/contentScan/me
 import { CopyImageAddress, ImageLoadBar, RescanButton, useExternalMode } from "@/components/content/ScannedMedia";
 import {
   BurnAuthorization,
-  ContentStatus,
   TokenLock,
   type ArtifactClass,
   type ArtifactParams,
@@ -23,20 +22,20 @@ import {
   type TokenMetadata,
   type TokenView,
 } from "@/types/artifact";
+import { parseInscriptionUri } from "@/lib/inscription";
+import { InscribeImage, InscriptionMedia } from "./Inscriptions";
 import PermanentMedia from "./PermanentMedia";
 import type { TokenMetadata as MsgTokenMetadata } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/types";
 
 // ---- Labels ---------------------------------------------------------------
 
-export function classTitle(c: Pick<ArtifactClass, "id" | "name"> | null | undefined, withheld = false): string {
+export function classTitle(c: Pick<ArtifactClass, "id" | "name"> | null | undefined): string {
   if (!c) return "Class";
-  if (withheld) return `Class #${c.id}`;
   return c.name?.trim() || `Class #${c.id}`;
 }
 
-export function tokenTitle(t: Pick<Token, "id" | "metadata"> | null | undefined, withheld = false): string {
+export function tokenTitle(t: Pick<Token, "id" | "metadata"> | null | undefined): string {
   if (!t) return "Token";
-  if (withheld) return `Token #${t.id}`;
   return t.metadata?.name?.trim() || `Token #${t.id}`;
 }
 
@@ -91,10 +90,6 @@ export function issuerCanRevoke(c: ArtifactClass | null | undefined): boolean {
 export function holderCanBurn(c: ArtifactClass | null | undefined): boolean {
   const b = burnAuth(c);
   return b === BurnAuthorization.HOLDER || b === BurnAuthorization.HOLDER_OR_ISSUER;
-}
-
-export function isHidden(status: string | undefined): boolean {
-  return status === ContentStatus.HIDDEN;
 }
 
 export function lockOf(t: Token | null | undefined): string {
@@ -184,6 +179,9 @@ export function metadataFormToMsg(f: MetadataForm): MsgTokenMetadata {
 /** Client-side checks mirroring the chain's metadata rules. Returns an error or null. */
 export function validateMetadataForm(f: MetadataForm): string | null {
   if (f.uri.trim() && /^data:/i.test(f.uri.trim())) return "Data URIs aren't allowed. Link to the file instead.";
+  if (/^inscription:/i.test(f.uri.trim()) && !parseInscriptionUri(f.uri.trim())) {
+    return "An inscription address is written inscription:<id>, for example inscription:12.";
+  }
   if (f.uriHash.trim() && !/^[0-9a-f]{64}$/i.test(f.uriHash.trim())) {
     return "The URI hash must be a 64 character hex SHA-256.";
   }
@@ -233,10 +231,11 @@ export function MetadataEditor({
       <input
         value={value.uri}
         onChange={(e) => set({ uri: e.target.value })}
-        placeholder="Media URI, e.g. ipfs://… or https://… (optional)"
+        placeholder="Media URI, e.g. ipfs://…, https://… or inscription:12 (optional)"
         className={fieldCls}
         disabled={disabled}
       />
+      <InscribeImage disabled={disabled} onInscribed={(uri, hash) => set({ uri, uriHash: hash })} />
       <input
         value={value.uriHash}
         onChange={(e) => set({ uriHash: e.target.value })}
@@ -297,20 +296,45 @@ export function tokenMediaUri(token: Token | null | undefined, cls: ArtifactClas
   return "";
 }
 
+/** The uri if it names an inscription, else "": what a list thumbnail may show. */
+export function thumbUri(uri: string | undefined | null): string {
+  const u = (uri || "").trim();
+  return parseInscriptionUri(u) ? u : "";
+}
+
 /**
- * Media referenced by a class, token or edition, under the same display
- * policy as every other image on the site (docs/content-scanning.md §6):
- * nothing is fetched until the content scanners have cleared the file at the
- * address. Then it loads straight away, or on request if the reader prefers
+ * Media referenced by a class, token or edition. An inscription
+ * (inscription:<id>) is read from the chain itself and shown once the
+ * scanners clear it, in list thumbnails too. Anything else follows the same
+ * display policy as every other image on the site
+ * (docs/content-scanning.md §6): nothing is fetched until the content
+ * scanners have cleared the file at the address. Then it loads straight
+ * away, or on request if the reader prefers
  * to be asked, as bytes that must hash to what the scanners checked. With
  * `sha256` (the metadata's uri_hash) it loads only if that is also the file
  * the artifact names. An ar:// address that is the chain's permanent copy of
  * that file (x/storage) counts as cleared: a copy is made only of a scanned
  * file. An ipfs:// or https:// image is read from this site's copy of the
  * cleared file when the site keeps one (lib/mediaCache); an address the site
- * can't or won't show is given as text. List thumbnails fetch nothing.
+ * can't or won't show is given as text. List thumbnails of external media
+ * fetch nothing.
  */
 export function ArtifactMedia({
+  uri,
+  sha256,
+  size = "lg",
+}: {
+  uri: string;
+  /** The media's SHA-256 from the metadata, when it names one. */
+  sha256?: string;
+  size?: "sm" | "lg";
+}) {
+  const inscription = parseInscriptionUri(uri);
+  if (inscription) return <InscriptionMedia key={inscription} id={inscription} size={size} />;
+  return <ExternalMedia uri={uri} sha256={sha256} size={size} />;
+}
+
+function ExternalMedia({
   uri,
   sha256,
   size = "lg",
@@ -439,11 +463,10 @@ function Badge({ children, tone, title }: { children: React.ReactNode; tone: str
 }
 
 /** What the issuer can still do to holders, from the class's fixed flags and one-way switches. */
-export function ClassBadges({ cls, withheld }: { cls: ArtifactClass; withheld?: boolean }) {
+export function ClassBadges({ cls }: { cls: ArtifactClass }) {
   const b = burnAuth(cls);
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      {(withheld || isHidden(cls.status)) && <Badge tone="bg-red-500/15 text-red-400">Hidden</Badge>}
       {isTransferable(cls) ? (
         <Badge tone="bg-sky-500/15 text-sky-300" title="Tokens can be transferred and sold">Transferable</Badge>
       ) : (

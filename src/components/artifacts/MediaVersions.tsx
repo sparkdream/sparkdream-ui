@@ -7,7 +7,7 @@ import ActionBanner from "@/components/ActionBanner";
 import { ArtifactMsgTypeUrls } from "@/lib/tx";
 import { getArtifactMediaProposals } from "@/lib/artifactApi";
 import { formatTime } from "@/lib/utils";
-import type { ArtifactClass, ArtifactParams, MediaProposal, TokenMetadata, TokenView } from "@/types/artifact";
+import type { ArtifactParams, MediaProposal, TokenMetadata, TokenView } from "@/types/artifact";
 import type {
   MsgAcceptMedia,
   MsgProposeMedia,
@@ -17,7 +17,6 @@ import type {
 import {
   MetadataEditor,
   emptyMetadataForm,
-  isHidden,
   metadataFormToMsg,
   useArtifactTx,
   validateMetadataForm,
@@ -35,14 +34,12 @@ function summary(m: TokenMetadata | undefined): string {
  * never changes, so sale pins are unaffected.
  */
 export default function MediaVersions({
-  cls,
   view,
   params,
   isHolder,
   isClassOwner,
   onChanged,
 }: {
-  cls: ArtifactClass;
   view: TokenView;
   params: ArtifactParams | null;
   isHolder: boolean;
@@ -76,8 +73,7 @@ export default function MediaVersions({
   const displayed = t.displayed_version ?? 0;
   const maxProposals = params?.max_media_proposals_per_token ?? 0;
   const maxVersions = params?.max_media_versions_per_token ?? 0;
-  const hidden = !!view.withheld || isHidden(t.status) || isHidden(cls.status);
-  const canPropose = isClassOwner && !t.unrevealed && !hidden && maxProposals > 0 && proposals.length < maxProposals;
+  const canPropose = isClassOwner && !t.unrevealed && maxProposals > 0 && proposals.length < maxProposals;
   const refBase = { classId: BigInt(t.class_id), tokenId: BigInt(t.id) };
   const busy = pending !== null;
 

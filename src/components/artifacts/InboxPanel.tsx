@@ -49,7 +49,7 @@ const classOf = (i: InboxItem) => (isUnitInboxKind(i.kind) ? i.unit_class_id || 
 
 function itemTitle(i: InboxItem): string {
   if (isUnitInboxKind(i.kind)) return `${i.amount || "0"} units of edition #${i.edition_id || "0"}`;
-  return i.withheld ? `Token #${i.token_id}` : i.metadata?.name || `Token #${i.token_id}`;
+  return i.metadata?.name || `Token #${i.token_id}`;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -256,7 +256,6 @@ export default function InboxPanel({ onSelectClass, onSelectToken }: Props) {
                         <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-400">
                           {KIND_LABEL[i.kind ?? ""] ?? "Transfer"}
                         </span>
-                        {i.withheld && <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] text-red-400">Hidden</span>}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
                         <span>From</span>
@@ -267,9 +266,9 @@ export default function InboxPanel({ onSelectClass, onSelectToken }: Props) {
                         </button>
                         {i.expires_at && <span>· {timeRemaining(i.expires_at)}</span>}
                       </div>
-                      {!i.withheld && md?.description && <p className="text-sm text-zinc-300">{md.description}</p>}
-                      {!i.withheld && md?.uri && <ArtifactMedia key={md.uri} uri={md.uri} sha256={md.uri_hash} />}
-                      {!i.withheld && <AttributeList attributes={md?.attributes} />}
+                      {md?.description && <p className="text-sm text-zinc-300">{md.description}</p>}
+                      {md?.uri && <ArtifactMedia key={md.uri} uri={md.uri} sha256={md.uri_hash} />}
+                      <AttributeList attributes={md?.attributes} />
                       {stuck && (
                         <p className="text-xs text-amber-300">
                           Only the issuer can remove tokens of this class. If you accept, you can&apos;t burn it yourself.

@@ -42,7 +42,6 @@ import {
   emptyMetadataForm,
   fieldCls,
   isEditionsClass,
-  isHidden,
   isTransferable,
   issuedCount,
   issuerCanRevoke,
@@ -101,7 +100,6 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
   const toggle = (s: Section) => setOpen((cur) => (cur === s ? null : s));
 
   const classId = BigInt(cls.id);
-  const hidden = isHidden(cls.status);
   const soulbound = !isTransferable(cls);
   const prefix = config.bech32Prefix;
   const maxBatch = params?.max_batch_size || 50;
@@ -387,7 +385,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
         </div>
       )}
 
-      {!cls.minting_closed && !hidden && editions && (
+      {!cls.minting_closed && editions && (
         <ActionSection title="New edition" open={open === "edition"} onToggle={() => toggle("edition")}>
           <p className="text-xs text-zinc-500">
             An edition is a run of identical units. Creating one burns
@@ -437,7 +435,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
         </ActionSection>
       )}
 
-      {!cls.minting_closed && !hidden && !editions && (
+      {!cls.minting_closed && !editions && (
         <ActionSection title="Mint tokens" open={open === "mint"} onToggle={() => toggle("mint")}>
           <p className="text-xs text-zinc-500">
             {deposit && deposit !== "0" ? `Each token holds a ${formatSpark(deposit)} ${config.displayDenom} deposit from you, refunded to whoever burns it. ` : ""}
@@ -508,7 +506,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
         </ActionSection>
       )}
 
-      {!cls.minting_closed && !hidden && !editions && (
+      {!cls.minting_closed && !editions && (
         <ActionSection title="Issue to many" open={open === "issue"} onToggle={() => toggle("issue")}>
           <p className="text-xs text-zinc-500">
             One token each, all with the same metadata, for attendance or participation badges. Up to {maxIssue} recipients at a time.
@@ -538,7 +536,6 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
       {isOwner && (
         <>
           <ActionSection title="Edit class" open={open === "edit"} onToggle={() => toggle("edit")}>
-            {hidden && <p className="text-xs text-amber-300">A hidden class can&apos;t be edited.</p>}
             {cls.metadata_frozen && (
               <p className="text-xs text-zinc-500">Metadata is frozen. Only the payout address and royalty can change.</p>
             )}
@@ -573,7 +570,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
             {!soulbound && cls.royalty_locked && (
               <p className="text-xs text-zinc-500">The royalty ({bpsToPercent(cls.royalty_bps)}) and its split are locked.</p>
             )}
-            <button onClick={updateClass} disabled={busy || hidden} className={btn}>
+            <button onClick={updateClass} disabled={busy} className={btn}>
               {pending === "edit" ? "Saving…" : "Save changes"}
             </button>
           </ActionSection>
@@ -592,9 +589,9 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
 
           {!cls.minting_closed && !editions && !cls.flags?.mutual && (
             <ActionSection title="Public mint" open={open === "policy"} onToggle={() => toggle("policy")}>
-              <MintPolicyFields value={policy} onChange={setPolicy} soulbound={soulbound} displayDenom={config.displayDenom} disabled={hidden} />
+              <MintPolicyFields value={policy} onChange={setPolicy} soulbound={soulbound} displayDenom={config.displayDenom} />
               <p className="text-xs text-zinc-500">A price change applies right away. Buyers are protected by the price they saw.</p>
-              <button onClick={savePolicy} disabled={busy || hidden} className={btn}>
+              <button onClick={savePolicy} disabled={busy} className={btn}>
                 {pending === "policy" ? "Saving…" : "Save mint policy"}
               </button>
             </ActionSection>

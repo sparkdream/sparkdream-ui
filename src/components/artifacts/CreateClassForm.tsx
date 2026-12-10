@@ -41,6 +41,8 @@ import {
   tokenModelFromJSON,
 } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/types";
 import { MsgCreateClassResponse, type MsgCreateClass } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
+import { InscribeImage } from "./Inscriptions";
+import { parseInscriptionUri } from "@/lib/inscription";
 import {
   FieldLabel,
   Note,
@@ -463,6 +465,8 @@ export default function CreateClassForm({ onCreated, onCancel }: Props) {
     if (symbol && !/^[A-Z0-9]+$/.test(symbol)) return setError("The symbol may only use A-Z and 0-9.");
     if (uriHash.trim() && !/^[0-9a-f]{64}$/i.test(uriHash.trim())) return setError("The URI hash must be a 64 character hex SHA-256.");
     if (/^data:/i.test(uri.trim()) || /^data:/i.test(tokenUriBase.trim())) return setError("Data URIs aren't allowed. Link to the file instead.");
+    if (/^inscription:/i.test(uri.trim()) && !parseInscriptionUri(uri.trim())) return setError("An inscription address is written inscription:<id>, for example inscription:12.");
+    if (/^inscription:/i.test(tokenUriBase.trim())) return setError("The token URI base can't be an inscription. Give each token its own inscription instead.");
     if (!/^\d+$/.test(maxSupply || "0")) return setError("Max supply must be a whole number.");
     const royaltyBps = soulbound ? 0 : Math.round(Number(royaltyPct || "0") * 100);
     if (!Number.isFinite(royaltyBps) || royaltyBps < 0) return setError("Enter a valid royalty.");
@@ -678,8 +682,16 @@ export default function CreateClassForm({ onCreated, onCancel }: Props) {
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} className={fieldCls} />
           </FieldLabel>
         </div>
-        <FieldLabel label="Cover media URI" hint="Optional. ipfs://, ar:// or https://.">
+        <FieldLabel label="Cover media URI" hint="Optional. ipfs://, ar://, https:// or an inscription (inscription:12).">
           <input value={uri} onChange={(e) => setUri(e.target.value)} className={fieldCls} />
+          <div className="mt-1.5">
+            <InscribeImage
+              onInscribed={(u, h) => {
+                setUri(u);
+                setUriHash(h);
+              }}
+            />
+          </div>
         </FieldLabel>
         <FieldLabel label="Cover media SHA-256" hint="Optional, lowercase hex.">
           <input value={uriHash} onChange={(e) => setUriHash(e.target.value)} className={`${fieldCls} font-mono text-xs`} />

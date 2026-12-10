@@ -16,7 +16,6 @@ import {
   emptyMetadataForm,
   fieldCls,
   isEditionsClass,
-  isHidden,
   lockOf,
   metadataFormToMsg,
   shownToken,
@@ -128,7 +127,7 @@ function RecipeEditor({
   const [agreed, setAgreed] = useState(false);
   const maxRecipes = params?.max_craft_recipes_per_class ?? 10;
   const blind = !!cls.reveal?.kind && cls.reveal.kind !== "REVEAL_KIND_NONE";
-  const canAdd = !cls.crafting_locked && !isHidden(cls.status) && recipes.length < maxRecipes && !(blind && !editions);
+  const canAdd = !cls.crafting_locked && recipes.length < maxRecipes && !(blind && !editions);
 
   const setRow = (i: number, patch: Partial<InputRow>) => setInputs(inputs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
@@ -380,7 +379,7 @@ function CraftRecipeCard({
                         onClick={() => toggle(i.class_id, v.token.id, Number(i.quantity || "1"))}
                         className={`rounded-md border px-2 py-1 ${on ? "border-[var(--verdigris-ring)] bg-[var(--verdigris-soft)] text-zinc-100" : "border-zinc-800 text-zinc-400 hover:border-zinc-700"}`}
                       >
-                        {tokenTitle(shownToken(v), v.withheld)} <span className="font-mono text-zinc-500">#{v.token.id}</span>
+                        {tokenTitle(shownToken(v))} <span className="font-mono text-zinc-500">#{v.token.id}</span>
                       </button>
                     );
                   })}

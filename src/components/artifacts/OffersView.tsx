@@ -73,7 +73,7 @@ export default function OffersView({ onSelectToken, onOpenClass }: Props) {
         const ids = Array.from(new Set([...r.received, ...r.made].map((o) => o.class_id)));
         Promise.all(ids.map((id) => getArtifactClass(id).then((c) => c.class).catch(() => null))).then((views) => {
           const next: Record<string, string> = {};
-          for (const v of views) if (v) next[v.class.id] = classTitle(v.class, v.withheld);
+          for (const v of views) if (v) next[v.class.id] = classTitle(v.class);
           setClassNames(next);
         });
       })
@@ -136,7 +136,7 @@ export default function OffersView({ onSelectToken, onOpenClass }: Props) {
       <button type="button" onClick={() => onSelectToken(o.class_id, o.token_id)} className="sd-artifact-link">
         {(() => {
           const v = held.find((h) => h.token.class_id === o.class_id && h.token.id === o.token_id);
-          return v ? tokenTitle(shownToken(v), v.withheld) : `Token ${tokenRef(o.class_id, o.token_id)}`;
+          return v ? tokenTitle(shownToken(v)) : `Token ${tokenRef(o.class_id, o.token_id)}`;
         })()}
       </button>
     );
@@ -197,7 +197,7 @@ export default function OffersView({ onSelectToken, onOpenClass }: Props) {
                         className={`${fieldCls} w-36 py-1 text-xs`}
                       >
                         {options.map((v) => (
-                          <option key={v.token.id} value={v.token.id}>#{v.token.id} {tokenTitle(shownToken(v), v.withheld)}</option>
+                          <option key={v.token.id} value={v.token.id}>#{v.token.id} {tokenTitle(shownToken(v))}</option>
                         ))}
                       </select>
                     )}

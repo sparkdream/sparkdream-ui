@@ -36,7 +36,7 @@ export default function MyTokens({ search, onSelectToken, onOpenEdition }: Props
     Promise.all(ids.map((id) => getArtifactClass(id).then((r) => r.class).catch(() => null))).then((views) => {
       setClassNames((prev) => {
         const next = { ...prev };
-        for (const v of views) if (v) next[v.class.id] = classTitle(v.class, v.withheld);
+        for (const v of views) if (v) next[v.class.id] = classTitle(v.class);
         return next;
       });
     });
@@ -62,7 +62,7 @@ export default function MyTokens({ search, onSelectToken, onOpenEdition }: Props
               .then((e) =>
                 setEditionNames((prev) => ({
                   ...prev,
-                  [k]: e.edition.withheld ? `Edition #${b.balance.edition_id}` : e.edition.edition.metadata?.name?.trim() || `Edition #${b.balance.edition_id}`,
+                  [k]: e.edition.edition.metadata?.name?.trim() || `Edition #${b.balance.edition_id}`,
                 }))
               )
               .catch(() => {});

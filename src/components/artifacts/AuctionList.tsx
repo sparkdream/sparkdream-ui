@@ -63,8 +63,8 @@ export default function AuctionList({ mode, search, sort, onSelectToken }: Props
         setLabels((prev) => ({
           ...prev,
           [k]: {
-            token: t ? tokenTitle(shownToken(t.token), t.token.withheld) : `Token #${a.token_id}`,
-            cls: c ? classTitle(c.class.class, c.class.withheld) : `Class #${a.class_id}`,
+            token: t ? tokenTitle(shownToken(t.token)) : `Token #${a.token_id}`,
+            cls: c ? classTitle(c.class.class) : `Class #${a.class_id}`,
           },
         }));
       });

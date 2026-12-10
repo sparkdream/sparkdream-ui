@@ -86,8 +86,6 @@ export default function ClassList({ mode, search, sort, onSelect, onCreate }: Pr
 
   const q = search.trim().toLowerCase();
   const shown = views.filter((v) => {
-    // Hidden classes stay out of public browsing; owners still see theirs.
-    if (mode === "all" && v.withheld) return false;
     if (!q) return true;
     const c = v.class;
     return (
@@ -115,7 +113,7 @@ export default function ClassList({ mode, search, sort, onSelect, onCreate }: Pr
 
   return (
     <div className="space-y-2">
-      {shown.map(({ class: c, withheld }) => (
+      {shown.map(({ class: c }) => (
         <button
           key={c.id}
           onClick={() => onSelect(c.id)}
@@ -124,11 +122,11 @@ export default function ClassList({ mode, search, sort, onSelect, onCreate }: Pr
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate font-medium text-zinc-100">{classTitle(c, withheld)}</span>
-                {c.symbol && !withheld && <span className="font-mono text-xs text-zinc-500">{c.symbol}</span>}
+                <span className="truncate font-medium text-zinc-100">{classTitle(c)}</span>
+                {c.symbol && <span className="font-mono text-xs text-zinc-500">{c.symbol}</span>}
                 <span className="font-mono text-xs text-zinc-600">#{c.id}</span>
               </div>
-              {c.description && !withheld && (
+              {c.description && (
                 <p className="mt-1 truncate text-sm text-zinc-400">{c.description}</p>
               )}
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
@@ -141,7 +139,7 @@ export default function ClassList({ mode, search, sort, onSelect, onCreate }: Pr
                     by <NameOrAddress address={c.owner} />
                   </span>
                 )}
-                <ClassBadges cls={c} withheld={withheld} />
+                <ClassBadges cls={c} />
               </div>
             </div>
             <svg className="mt-1 h-4 w-4 shrink-0 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>

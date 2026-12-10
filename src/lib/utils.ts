@@ -374,9 +374,10 @@ const MSG_TYPE_LABELS: Record<string, string> = {
   "/sparkdream.artifact.v1.MsgUpdateListing": "Update listing",
   "/sparkdream.artifact.v1.MsgDelist": "Delist artifact",
   "/sparkdream.artifact.v1.MsgBuy": "Buy artifact",
-  "/sparkdream.artifact.v1.MsgHideContent": "Hide artifact content",
-  "/sparkdream.artifact.v1.MsgUnhideContent": "Unhide artifact content",
-  "/sparkdream.artifact.v1.MsgAppealHide": "Appeal artifact hide",
+  // Retired with x/artifact moderation; kept so past transactions still read.
+  "/sparkdream.artifact.v1.MsgHideContent": "Hide artifact content (retired)",
+  "/sparkdream.artifact.v1.MsgUnhideContent": "Unhide artifact content (retired)",
+  "/sparkdream.artifact.v1.MsgAppealHide": "Appeal artifact hide (retired)",
   "/sparkdream.artifact.v1.MsgIssue": "Issue artifacts",
   "/sparkdream.artifact.v1.MsgRenew": "Renew artifact",
   "/sparkdream.artifact.v1.MsgRedeem": "Redeem tickets",
