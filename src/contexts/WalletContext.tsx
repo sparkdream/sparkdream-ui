@@ -3,8 +3,8 @@
 import React, { createContext, useContext, useRef, useState, useCallback, useEffect } from "react";
 import { useChainConfig } from "./ChainConfigContext";
 import type { Session } from "@/types/session";
-import { getCommonsParams, getSessionsByGrantee, isArchiveModeActive } from "@/lib/api";
-import { CommonsMsgTypeUrls, SESSION_FORBIDDEN_TYPES, SessionMsgTypeUrls } from "@/lib/tx";
+import { getBankBalance, getCommonsParams, getSessionsByGrantee, isArchiveModeActive } from "@/lib/api";
+import { CommonsMsgTypeUrls, RepMsgTypeUrls, SESSION_FORBIDDEN_TYPES, SessionMsgTypeUrls } from "@/lib/tx";
 import { deferEffect } from "@/lib/deferEffect";
 
 /**
@@ -485,6 +485,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         amount: [{ denom: config.denom, amount: String(minFeeAmount) }],
         gas: String(gas),
       };
+
+      // The chain waives the fee of a new invitee's acceptance: a tx that
+      // carries only MsgAcceptInvitation, declares no fee and is signed by an
+      // account that has never signed (x/rep ante.InvitationFeeDecorator).
+      // Ask for the waiver only when the wallet cannot pay, so an invitee
+      // who was sent fee money still works against a chain without it.
+      if (finalMsgs.length === 1 && finalMsgs[0].typeUrl === RepMsgTypeUrls.AcceptInvitation) {
+        try {
+          const { balance } = await getBankBalance(rawAddress, config.denom);
+          if (BigInt(balance?.amount ?? "0") < BigInt(minFeeAmount)) {
+            fee = { amount: [], gas: String(gas) };
+          }
+        } catch {
+          // Balance unknown: keep the normal fee.
+        }
+      }
 
       // x/commons enforces a min tx fee on MsgSubmitProposal containing
       // non-exempt inner messages (5 SPARK by default). Query the live
