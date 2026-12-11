@@ -43,6 +43,7 @@ import {
 import { MsgCreateClassResponse, type MsgCreateClass } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/tx";
 import { InscribeImage } from "./Inscriptions";
 import { parseInscriptionUri } from "@/lib/inscription";
+import { useInscriptionHash } from "@/hooks/useInscriptionHash";
 import {
   FieldLabel,
   Note,
@@ -313,6 +314,7 @@ export default function CreateClassForm({ onCreated, onCancel }: Props) {
   const [description, setDescription] = useState("");
   const [uri, setUri] = useState("");
   const [uriHash, setUriHash] = useState("");
+  useInscriptionHash(uri, uriHash, setUriHash);
   const [tokenUriBase, setTokenUriBase] = useState("");
   const [kind, setKind] = useState<KindId>("collectible");
   const [model, setModel] = useState<string>(TokenModel.UNIQUE);

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useContentLicense } from "@/hooks/useContentLicense";
+import { useInscriptionHash } from "@/hooks/useInscriptionHash";
 import { useTxAction } from "@/hooks/useTxAction";
 import ActionBanner from "@/components/ActionBanner";
 import ContentLicenseNotice from "@/components/license/ContentLicenseNotice";
@@ -235,6 +236,7 @@ export default function ClassManagePanel({ cls, params, isOwner, onChanged, onDe
       percent: String((r.weight_bps ?? 0) / 100),
     })) as RoyaltyRow[],
   }));
+  useInscriptionHash(edit.uri, edit.uriHash, (uriHash) => setEdit((e) => ({ ...e, uriHash })), !cls.metadata_frozen);
   const updateClass = () => {
     if (!address) return;
     const mask: string[] = [];

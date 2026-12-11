@@ -23,6 +23,7 @@ import {
   type TokenView,
 } from "@/types/artifact";
 import { parseInscriptionUri } from "@/lib/inscription";
+import { useInscriptionHash } from "@/hooks/useInscriptionHash";
 import { InscribeImage, InscriptionMedia } from "./Inscriptions";
 import PermanentMedia from "./PermanentMedia";
 import type { TokenMetadata as MsgTokenMetadata } from "@sparkdreamnft/sparkdreamjs/sparkdream/artifact/v1/types";
@@ -211,6 +212,7 @@ export function MetadataEditor({
   const set = (patch: Partial<MetadataForm>) => onChange({ ...value, ...patch });
   const setAttr = (i: number, patch: Partial<{ key: string; value: string }>) =>
     set({ attributes: value.attributes.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
+  useInscriptionHash(value.uri, value.uriHash, (uriHash) => set({ uriHash }), !disabled);
   return (
     <div className="space-y-2">
       <input
