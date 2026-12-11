@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useWallet } from "@/contexts/WalletContext";
-import { getRepParams, getRequiredInvitationStake, invitationsByInviter, listRepInvitations } from "@/lib/api";
+import { getAllBankBalances, getRepParams, getRequiredInvitationStake, invitationsByInviter, listRepInvitations } from "@/lib/api";
 import { buildCreateTagMsgs, useCanCreateTags, useTagRegistry } from "@/lib/tags";
 import TagPicker from "@/components/contribute/TagPicker";
 import { RepMsgTypeUrls } from "@/lib/tx";
@@ -21,6 +21,7 @@ import {
 import ErrorState from "@/components/ErrorState";
 import { isMissingEndpoint } from "@/lib/errors";
 import { useDreamDenom } from "@/hooks/useDreamDenom";
+import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useContentLicense } from "@/hooks/useContentLicense";
 import Link from "next/link";
 import RecoveryCodeSetup from "@/components/identity/RecoveryCodeSetup";
@@ -44,7 +45,8 @@ interface InvitationPanelProps {
 
 export default function InvitationPanel({ defaultShowForm = false }: InvitationPanelProps) {
   const dream = useDreamDenom();
-  const { address, signAndBroadcast } = useWallet();
+  const { config } = useChainConfig();
+  const { address, signAndBroadcast, sessionActive } = useWallet();
   const isMember = useIsRepMember(address);
   const canInvite = isMember === true;
   const [sentInvitations, setSentInvitations] = useState<Invitation[]>([]);
@@ -55,7 +57,6 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
   const [error, setError] = useState<unknown>(null);
   const [showForm, setShowForm] = useState(defaultShowForm);
   const [submitting, setSubmitting] = useState(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
   // Joining is agreeing to publish under CC0; the chain refuses an
   // acceptance without the license field, so Accept waits for the checkbox.
   const contentLicense = useContentLicense();
@@ -78,10 +79,19 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
   const [formInvitee, setFormInvitee] = useState("");
   const [formStake, setFormStake] = useState("");
   const [formTags, setFormTags] = useState<string[]>([]);
+  // Fee money sent with the invitation. A brand-new address has no account
+  // on the chain and cannot pay the fee to accept, so the inviter is asked to
+  // cover it in the same transaction. A bank send cannot go through a session
+  // key, so the option is hidden in session mode.
+  const [sendFeeMoney, setSendFeeMoney] = useState(true);
+  const [feeMoney, setFeeMoney] = useState("1");
+  const [inviteeBalance, setInviteeBalance] = useState<bigint | null>(null);
   const [giftOpenFor, setGiftOpenFor] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [repParams, setRepParams] = useState<Record<string, unknown> | null>(null);
   const inviteTx = useTxAction();
+  const acceptTx = useTxAction();
+  const actionLoading = acceptTx.pending;
 
   useEffect(() => {
     if (!canInvite) return;
@@ -118,6 +128,28 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
       cancelled = true;
     };
   }), [address, canInvite]);
+
+  // Look up what the invitee already holds, and only default the fee money
+  // on when they hold nothing.
+  const inviteeForLookup = formInvitee.trim();
+  useEffect(() => deferEffect(() => {
+    setInviteeBalance(null);
+    if (!new RegExp(`^${config.bech32Prefix}1[a-z0-9]{38,58}$`).test(inviteeForLookup)) return;
+    let cancelled = false;
+    getAllBankBalances(inviteeForLookup)
+      .then((res) => {
+        if (cancelled) return;
+        const held = BigInt(res.balances.find((b) => b.denom === config.denom)?.amount ?? "0");
+        setInviteeBalance(held);
+        setSendFeeMoney(held === BigInt(0));
+      })
+      .catch(() => {
+        // Unknown balance: leave the option as the inviter set it.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }), [inviteeForLookup, config.bech32Prefix, config.denom]);
 
   // Pre-fill stake with the chain minimum when the form is opened with an
   // empty field. Don't overwrite once the user has typed something.
@@ -194,6 +226,10 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
   const handleInvite = async () => {
     if (!address || !formInvitee.trim() || !formStake || parseFloat(formStake) <= 0 || isNaN(parseFloat(formStake))) return;
     const invitee = formInvitee.trim();
+    const feeMoneyMicro =
+      sendFeeMoney && !sessionActive && parseFloat(feeMoney) > 0
+        ? BigInt(Math.floor(parseFloat(feeMoney) * 1e6))
+        : BigInt(0);
     setSubmitting(true);
     setNotice(null);
     const sent = await inviteTx.run(
@@ -212,6 +248,16 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
               vouchedTags: formTags,
             },
           },
+          ...(feeMoneyMicro > BigInt(0)
+            ? [{
+                typeUrl: "/cosmos.bank.v1beta1.MsgSend",
+                value: {
+                  fromAddress: address,
+                  toAddress: invitee,
+                  amount: [{ denom: config.denom, amount: feeMoneyMicro.toString() }],
+                },
+              }]
+            : []),
         ]);
         if (tagMsgs.length > 0) refreshTags();
       },
@@ -219,7 +265,11 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
     );
     setSubmitting(false);
     if (!sent) return;
-    setNotice("Invitation sent.");
+    setNotice(
+      feeMoneyMicro > BigInt(0)
+        ? `Invitation sent with ${feeMoney} ${config.displayDenom} for fees.`
+        : "Invitation sent.",
+    );
     setShowForm(false);
     setFormInvitee("");
     setFormStake("");
@@ -234,28 +284,27 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
 
   const handleAccept = async (invitationId: string) => {
     if (!address || !agreedToLicense || !recoveryReady) return;
-    try {
-      setActionLoading(`accept-${invitationId}`);
-      await signAndBroadcast([{
-        typeUrl: RepMsgTypeUrls.AcceptInvitation,
-        // invitation_id is uint64; pass BigInt so the override's
-        // `!== BigInt(0)` zero-omit branch fires under JS strict equality.
-        // accepted_content_license is the signed agreement to publish under
-        // CC0 (x/rep refuses anything but the chain's license).
-        // recovery_commitment is SHA-256(domain || code); the code itself never leaves the browser.
-        value: {
-          invitee: address,
-          invitationId: BigInt(invitationId),
-          acceptedContentLicense: contentLicense.license,
-          recoveryCommitment: withRecovery && recoveryCommitment ? recoveryCommitment : new Uint8Array(),
-        },
-      }]);
-      await fetchInvitations();
-    } catch (err) {
-      console.error("Accept failed:", err);
-    } finally {
-      setActionLoading(null);
-    }
+    const accepted = await acceptTx.run(
+      `accept-${invitationId}`,
+      async () => {
+        await signAndBroadcast([{
+          typeUrl: RepMsgTypeUrls.AcceptInvitation,
+          // invitation_id is uint64; pass BigInt so the override's
+          // `!== BigInt(0)` zero-omit branch fires under JS strict equality.
+          // accepted_content_license is the signed agreement to publish under
+          // CC0 (x/rep refuses anything but the chain's license).
+          // recovery_commitment is SHA-256(domain || code); the code itself never leaves the browser.
+          value: {
+            invitee: address,
+            invitationId: BigInt(invitationId),
+            acceptedContentLicense: contentLicense.license,
+            recoveryCommitment: withRecovery && recoveryCommitment ? recoveryCommitment : new Uint8Array(),
+          },
+        }]);
+      },
+      (raw) => `Invitation not accepted: ${raw}`,
+    );
+    if (accepted) await fetchInvitations();
   };
 
   if (loading) {
@@ -324,6 +373,7 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
               )}
             </div>
           )}
+          <ActionBanner message={acceptTx.error} onDismiss={acceptTx.clearError} className="mb-3" />
           <div className="space-y-2">
             {pendingForMe.map((inv) => (
               <div key={inv.id} className="flex items-center justify-between rounded-xl border border-yellow-800/50 bg-yellow-900/10 px-4 py-3">
@@ -414,6 +464,38 @@ export default function InvitationPanel({ defaultShowForm = false }: InvitationP
                   allowCreate={canCreateTags}
                 />
               </div>
+              {!sessionActive && (
+                <div className="rounded-lg border border-zinc-800 px-3 py-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={sendFeeMoney}
+                      onChange={(e) => setSendFeeMoney(e.target.checked)}
+                    />
+                    <span>Send</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`${config.displayDenom} to send for fees`}
+                      value={feeMoney}
+                      disabled={!sendFeeMoney}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === "" || /^\d*\.?\d*$/.test(v)) setFeeMoney(v);
+                      }}
+                      className="w-20 rounded-lg border border-zinc-700 bg-zinc-800/50 px-2 py-1 text-sm text-zinc-200 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                    />
+                    <span>{config.displayDenom} with the invitation to cover their fees</span>
+                  </label>
+                  <p className="mt-1 text-xs text-zinc-600">
+                    {inviteeBalance === null
+                      ? `A new address holds no ${config.displayDenom} and cannot pay the fee to accept until it receives some.`
+                      : inviteeBalance === BigInt(0)
+                        ? `This address holds no ${config.displayDenom}. It cannot pay the fee to accept until it receives some.`
+                        : `This address already holds ${formatDream(inviteeBalance.toString())} ${config.displayDenom}, so it can pay its own fees.`}
+                  </p>
+                </div>
+              )}
               <p className="text-xs text-zinc-600">
                 Your stake is collateral, not a transfer to the invitee. It stays locked after they accept. You get it all back when they reach Provisional trust, and lose it all if they are zeroed during the accountability period. If the period ends with neither,{" "}
                 {typeof repParams?.invitation_stake_burn_rate === "string"

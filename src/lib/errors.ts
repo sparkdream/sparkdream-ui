@@ -415,6 +415,12 @@ export function describeTxError(err: unknown, opts: TxErrorOptions = {}): string
   const raw = errorMessage(err);
   if (!raw) return raw;
 
+  // cosmjs refuses to sign for an address the chain has never seen: there is
+  // no account number or sequence until it first receives tokens.
+  if (/does not exist on chain/i.test(raw)) {
+    return "This address has no account on the chain yet, so it can't sign or pay the transaction fee. Have someone send it a small amount of tokens, then try again.";
+  }
+
   const coded = raw.match(/code (\d+) \(codespace: ([a-z0-9_-]+)\)/i);
   for (const e of TX_ERRORS) {
     const byCode = coded && Number(coded[1]) === e.code && coded[2] === e.codespace;
