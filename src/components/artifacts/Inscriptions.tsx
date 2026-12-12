@@ -12,7 +12,9 @@ import { useWallet } from "@/contexts/WalletContext";
 import { useChainConfig } from "@/contexts/ChainConfigContext";
 import { useContentLicense } from "@/hooks/useContentLicense";
 import { useTxAction } from "@/hooks/useTxAction";
+import { useSessionPermits } from "@/hooks/useSessionPermits";
 import { useVerdict } from "@/hooks/useVerdict";
+import SessionKeyOffer from "@/components/SessionKeyOffer";
 import { getTxMsgResponses } from "@/lib/api";
 import {
   getArtifactParams,
@@ -179,7 +181,8 @@ export function InscribeImage({
   disabled?: boolean;
   label?: string;
 }) {
-  const { address, signAndBroadcast } = useWallet();
+  const { address, signAndBroadcast, sessionActive } = useWallet();
+  const permits = useSessionPermits();
   const { config } = useChainConfig();
   const license = useContentLicense();
   const { pending, error, clearError, run } = useTxAction();
@@ -197,6 +200,12 @@ export function InscribeImage({
       live = false;
     };
   }, []);
+
+  // A refusal belongs to the identity that signed: drop it when session mode
+  // changes who signs.
+  useEffect(() => {
+    clearError();
+  }, [sessionActive, clearError]);
 
   // Free the preview when the draft goes away.
   useEffect(() => {
@@ -268,6 +277,7 @@ export function InscribeImage({
     }, (raw) => (raw.startsWith("Confirm the public") || raw.startsWith("The image was inscribed") ? raw : failure("Couldn't inscribe the image")(raw)));
 
   const busy = pending !== null;
+  const keyCannotInscribe = sessionActive && !permits(ArtifactMsgTypeUrls.Inscribe);
   const fee = draft ? inscriptionFee(params?.inscription_fee_per_byte, draft.image.bytes.length) : BigInt(0);
   const denom = config.displayDenom;
 
@@ -280,6 +290,12 @@ export function InscribeImage({
         className="hidden"
         onChange={(e) => pick(e.target.files?.[0])}
       />
+      <SessionKeyOffer typeUrl={ArtifactMsgTypeUrls.Inscribe} action="inscribe images" />
+      {keyCannotInscribe && (
+        <p className="text-xs text-amber-300">
+          This session key isn&apos;t allowed to inscribe. Switch off session mode to inscribe with your main wallet.
+        </p>
+      )}
       {!draft && (
         <button
           type="button"

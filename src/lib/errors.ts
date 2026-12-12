@@ -369,7 +369,7 @@ const TX_ERRORS: TxErrorEntry[] = [
   // x/artifact (x/artifact/types/errors.go). Only codes whose registered
   // message is distinctive enough to match by text are listed.
   ...([
-    [1106, "creator is not a member at the required trust level nor a council body", "Creating a class needs a member at the required trust level, or a council."],
+    [1106, "creator is not a member at the required trust level nor a council body", "This needs a member at the required trust level, or a council."],
     [1107, "maximum classes per creator reached", "You've reached the maximum number of classes one creator can make."],
     [1109, "max supply exceeded", "This would mint past the class's max supply."],
     [1110, "max supply can only be lowered", "Max supply can only be lowered, never raised or removed."],

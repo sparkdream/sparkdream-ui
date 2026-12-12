@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useRef, useState, useCallback, useEffect } from "react";
 import { useChainConfig } from "./ChainConfigContext";
 import type { Session } from "@/types/session";
+import { messageTypeLabel } from "@/lib/utils";
 import { getBankBalance, getCommonsParams, getSessionsByGrantee, isArchiveModeActive } from "@/lib/api";
 import { CommonsMsgTypeUrls, RepMsgTypeUrls, SESSION_FORBIDDEN_TYPES, SessionMsgTypeUrls } from "@/lib/tx";
 import { deferEffect } from "@/lib/deferEffect";
@@ -42,6 +43,8 @@ interface WalletState {
   availableSessions: Session[];
   activateSession: (session: Session) => void;
   deactivateSession: () => void;
+  /** Reads the sessions granted to the connected wallet again. */
+  refreshSessions: () => Promise<void>;
 }
 
 const WalletContext = createContext<WalletState>({
@@ -60,6 +63,7 @@ const WalletContext = createContext<WalletState>({
   availableSessions: [],
   activateSession: () => {},
   deactivateSession: () => {},
+  refreshSessions: async () => {},
 });
 
 export function useWallet() {
@@ -439,6 +443,16 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
           throw new Error("Session has expired. Session mode has been deactivated.");
         }
 
+        // Refuse here what the chain would refuse after a signature: a key
+        // signs only the message types its grant lists.
+        const allowed = activeSession.allowed_msg_types || [];
+        const refused = msgs.find((m) => !allowed.includes(m.typeUrl));
+        if (refused) {
+          throw new Error(
+            `This session key isn't allowed to sign "${messageTypeLabel(refused.typeUrl)}". Switch off session mode and sign with your main wallet, or grant a key that covers it.`
+          );
+        }
+
         // Encode each inner message to protobuf Any
         const encodedInnerMsgs = msgs.map((msg) => {
           const msgType = registry.lookupType(msg.typeUrl);
@@ -747,16 +761,31 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [rawAddress, config.rpcEndpoint, readPendingTxs, writePendingTxs, sweepPendingTxs]);
 
   // Fetch available sessions (where this wallet is the grantee)
+  const fetchSessions = useCallback(async (grantee: string): Promise<Session[]> => {
+    const res = await getSessionsByGrantee(grantee);
+    const now = new Date();
+    return (res.sessions || []).filter((s) => !s.expiration || new Date(s.expiration) > now);
+  }, []);
+
+  // Read the list again. A session key granted after the wallet connected
+  // (the usual order: make the key, connect it, then grant from the main
+  // wallet) would otherwise stay invisible until a reload.
+  const refreshSessions = useCallback(async () => {
+    if (!rawAddress) return;
+    try {
+      const valid = await fetchSessions(rawAddress);
+      setAvailableSessions(valid);
+    } catch {
+      // Session fetch is best-effort
+    }
+  }, [rawAddress, fetchSessions]);
+
   useEffect(() => {
     if (!rawAddress) return;
     let cancelled = false;
     (async () => {
       try {
-        const res = await getSessionsByGrantee(rawAddress);
-        const now = new Date();
-        const valid = (res.sessions || []).filter(
-          (s) => !s.expiration || new Date(s.expiration) > now
-        );
+        const valid = await fetchSessions(rawAddress);
         if (!cancelled) {
           setAvailableSessions(valid);
 
@@ -781,7 +810,22 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [rawAddress]);
+  }, [rawAddress, fetchSessions]);
+
+  // Coming back to the tab is when a grant made in another wallet or tab
+  // shows up.
+  useEffect(() => {
+    if (!rawAddress) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshSessions();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [rawAddress, refreshSessions]);
 
   // Auto-reconnect on page load if previously connected
   useEffect(() => deferEffect(() => {
@@ -840,6 +884,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         availableSessions,
         activateSession,
         deactivateSession,
+        refreshSessions,
       }}
     >
       {children}

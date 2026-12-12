@@ -7,6 +7,7 @@ import Header from "@/components/Header";
 import Ticker from "@/components/Ticker";
 import BackgroundField from "@/components/BackgroundField";
 import ChainStatusBanner from "@/components/ChainStatusBanner";
+import SessionKeyBanner from "@/components/SessionKeyBanner";
 import TombstoneBanner from "@/components/identity/TombstoneBanner";
 import VersionFooter from "@/components/VersionFooter";
 
@@ -61,6 +62,7 @@ export default function RootLayout({
             <Ticker />
             <Header />
             <ChainStatusBanner />
+            <SessionKeyBanner />
             <TombstoneBanner />
             <main className="flex-1">{children}</main>
             <VersionFooter />

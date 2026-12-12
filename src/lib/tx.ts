@@ -283,7 +283,6 @@ export const SESSION_FORBIDDEN_TYPES: ReadonlySet<string> = new Set<string>([
   ...Object.values(RepNonDelegableMsgTypeUrls),
   ...Object.values(VaultMsgTypeUrls),
   ...Object.values(StorageMsgTypeUrls),
-  "/sparkdream.artifact.v1.MsgInscribe",
 ]);
 
 // x/service operator lifecycle message type URLs. Each is signed by the
