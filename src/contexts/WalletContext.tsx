@@ -47,6 +47,17 @@ interface WalletState {
   refreshSessions: () => Promise<void>;
 }
 
+// The gas limit of a tx whose simulation failed.
+const FLAT_GAS_LIMIT = 300000;
+
+// What the chain charges per byte of a tx before its messages run
+// (x/auth param tx_size_cost_per_byte, 10 on every network).
+const TX_SIZE_GAS_PER_BYTE = 10;
+
+// The most gas the chain allows a fee-waived invitation acceptance
+// (x/rep ante.InvitationFeeWaiverMaxGas). Above it the waiver is refused.
+const INVITATION_FEE_WAIVER_MAX_GAS = 1_000_000;
+
 const WalletContext = createContext<WalletState>({
   address: null,
   signerAddress: null,
@@ -486,12 +497,25 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // checks and vault executions can run well past a flat limit), padded
       // 40%, and never below the 300000 every flow was tuned against. If the
       // simulation fails, the flat limit stands and broadcast reports the error.
-      let gas = 300000;
+      //
+      // That only holds for a tx the flat limit can carry. The chain charges
+      // TX_SIZE_GAS_PER_BYTE for the tx's own bytes before any message runs,
+      // so a large tx (an inscription) under the flat limit is refused as
+      // "out of gas" and the real reason is never seen. For such a tx the
+      // simulation's error is the answer, and nothing is sent to the wallet.
+      let gas = FLAT_GAS_LIMIT;
       try {
         const simulated = await client.simulate(rawAddress, finalMsgs as readonly EncodeObject[], memo);
         gas = Math.max(gas, Math.ceil(simulated * 1.4));
-      } catch {
-        // keep the flat limit
+      } catch (err) {
+        const msgBytes = (finalMsgs as readonly EncodeObject[]).reduce(
+          (sum, m) => sum + registry.encode(m).length,
+          0,
+        );
+        if (msgBytes * TX_SIZE_GAS_PER_BYTE > FLAT_GAS_LIMIT / 2) {
+          throw err instanceof Error ? err : new Error(String(err));
+        }
+        // a small tx keeps the flat limit
       }
       const gasPrice = chainInfo.feeCurrencies?.[0]?.gasPriceStep?.average ?? 0.025;
       const minFeeAmount = Math.ceil(gasPrice * gas);
@@ -505,11 +529,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       // account that has never signed (x/rep ante.InvitationFeeDecorator).
       // Ask for the waiver only when the wallet cannot pay, so an invitee
       // who was sent fee money still works against a chain without it.
+      // A waived tx may declare at most INVITATION_FEE_WAIVER_MAX_GAS, so the
+      // padded estimate is capped there.
       if (finalMsgs.length === 1 && finalMsgs[0].typeUrl === RepMsgTypeUrls.AcceptInvitation) {
         try {
           const { balance } = await getBankBalance(rawAddress, config.denom);
           if (BigInt(balance?.amount ?? "0") < BigInt(minFeeAmount)) {
-            fee = { amount: [], gas: String(gas) };
+            fee = { amount: [], gas: String(Math.min(gas, INVITATION_FEE_WAIVER_MAX_GAS)) };
           }
         } catch {
           // Balance unknown: keep the normal fee.
