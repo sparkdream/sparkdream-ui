@@ -104,20 +104,6 @@ export function InscriptionMedia({ id, size = "lg" }: { id: string; size?: "sm" 
     </svg>
   );
 
-  const frame = (
-    <div
-      className={`relative ${box} flex ${size === "sm" ? "shrink-0 rounded-lg bg-zinc-800" : "rounded-xl bg-zinc-900/70"} overflow-hidden`}
-    >
-      {url ? (
-        /* A blob URL of bytes already checked against the record's hash. */
-        <Image src={url} alt="" fill sizes={size === "sm" ? "48px" : "320px"} unoptimized className="object-contain" />
-      ) : (
-        placeholder
-      )}
-    </div>
-  );
-  if (size === "sm") return frame;
-
   let note: React.ReactNode = null;
   if (found === "error") note = "The inscription couldn't be read from the chain.";
   else if (rec === null) note = `There is no inscription #${id}.`;
@@ -132,20 +118,34 @@ export function InscriptionMedia({ id, size = "lg" }: { id: string; size?: "sm" 
           : "The image couldn't be read from the chain.";
   }
 
+  // Cleared by nobody yet: the frame offers to load the image anyway.
+  const unchecked = !note && !!rec && !want && verdict.reason !== "loading";
+
+  const frame = (
+    <div
+      className={`relative ${box} flex ${size === "sm" ? "shrink-0 rounded-lg bg-zinc-800" : "rounded-xl bg-zinc-900/70"} overflow-hidden`}
+    >
+      {url ? (
+        /* A blob URL of bytes already checked against the record's hash. */
+        <Image src={url} alt="" fill sizes={size === "sm" ? "48px" : "320px"} unoptimized className="object-contain" />
+      ) : unchecked && size !== "sm" ? (
+        <div className="m-auto flex flex-col items-center gap-3 p-3 text-center text-xs text-zinc-400">
+          <p>The content scanners haven&apos;t cleared this image yet.</p>
+          <button type="button" onClick={() => setAsked(true)} className="sd-btn sd-btn-secondary">
+            Show image
+          </button>
+        </div>
+      ) : (
+        placeholder
+      )}
+    </div>
+  );
+  if (size === "sm") return frame;
+
   return (
     <div className="space-y-2">
       {frame}
       {note && <p className="max-w-xs text-xs text-zinc-500">{note}</p>}
-      {!note && rec && !want && verdict.reason !== "loading" && (
-        <div className="flex max-w-xs flex-wrap items-center gap-2 rounded-lg bg-zinc-900/60 px-3 py-2 text-xs text-zinc-400">
-          <span className="min-w-0 flex-1">
-            This image is stored on the chain. The content scanners haven&apos;t cleared it yet.
-          </span>
-          <button type="button" onClick={() => setAsked(true)} className="sd-btn sd-btn-secondary shrink-0">
-            Show image
-          </button>
-        </div>
-      )}
       {rec && (
         <p className="max-w-xs text-xs text-zinc-600">
           Inscription #{id}
